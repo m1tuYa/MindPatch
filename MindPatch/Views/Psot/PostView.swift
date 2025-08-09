@@ -262,4 +262,3 @@ private struct BoardPickerPopover: View {
         return board.id
     }
 }
-

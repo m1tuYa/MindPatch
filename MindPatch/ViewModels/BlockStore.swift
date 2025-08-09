@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import SwiftUI
+import UIKit
 
 // MARK: - Repository abstraction (non-breaking)
 // Use a new name to avoid collision with existing `BlockRepository` static helpers used elsewhere.
@@ -271,5 +272,89 @@ final class BlockStore: ObservableObject {
 
     func deleteBlock(id: UUID) {
         remove(id: id)
+    }
+
+    // MARK: - Boards
+    /// Create a new Board block and persist it. Returns the created block.
+    @discardableResult
+    func createBoard(title: String = "新規ボード", iconUrl: String? = nil) -> Block {
+        let now = Date()
+        var props: [String: AnyCodable]? = nil
+        if let iconUrl {
+            props = ["iconUrl": AnyCodable(iconUrl)]
+        }
+        let board = Block(
+            id: UUID(),
+            type: .board,
+            content: title,
+            parentId: nil,
+            postId: nil,
+            boardId: nil,
+            order: (blocks.filter { $0.type == .board }.map { $0.order }.max() ?? 0) + 10,
+            createdAt: now,
+            updatedAt: now,
+            status: "draft",
+            tags: nil,
+            isPinned: false,
+            isCollapsed: false,
+            style: nil,
+            props: props
+        )
+        blocks.append(board)
+        scheduleSave()
+        return board
+    }
+
+    /// Rename board title and persist.
+    func renameBoard(id: UUID, to newTitle: String) {
+        guard let idx = blocks.firstIndex(where: { $0.id == id && $0.type == .board }) else { return }
+        blocks[idx].content = newTitle
+        blocks[idx].updatedAt = Date()
+        scheduleSave()
+    }
+
+    // MARK: - Board icon update (save image to Documents/BoardIcons and update props.iconUrl)
+    @MainActor func updateBoardIcon(boardId: UUID, image: UIImage) {
+        // Ensure target board exists
+        guard let idx = blocks.firstIndex(where: { $0.id == boardId && $0.type == .board }) else { return }
+
+        // Prepare directory and path
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let iconsDir = docs.appendingPathComponent("BoardIcons", isDirectory: true)
+        try? fm.createDirectory(at: iconsDir, withIntermediateDirectories: true)
+
+        // Use deterministic filename so later overwrites update the same path
+        let filename = boardId.uuidString + ".png"
+        let fileURL = iconsDir.appendingPathComponent(filename)
+
+        // Write PNG atomically
+        if let data = image.pngData() {
+            let tmp = iconsDir.appendingPathComponent(UUID().uuidString + ".tmp")
+            do {
+                try data.write(to: tmp, options: .atomic)
+                if fm.fileExists(atPath: fileURL.path) {
+                    _ = try fm.replaceItemAt(fileURL, withItemAt: tmp)
+                } else {
+                    try fm.moveItem(at: tmp, to: fileURL)
+                }
+            } catch {
+                try? fm.removeItem(at: tmp)
+                print("❌ updateBoardIcon write failed:", error)
+            }
+        }
+
+        // Update props.iconUrl to relative path "BoardIcons/<uuid>.png"
+        var b = blocks[idx]
+        var props = b.props ?? [:]
+        // props is [String: AnyCodable]
+        props["iconUrl"] = AnyCodable("BoardIcons/\(filename)")
+        b.props = props
+        blocks[idx] = b
+
+        // Invalidate loader cache using the same cache key (relative iconUrl)
+        BoardIconLoader.shared.invalidate(for: "BoardIcons/\(filename)")
+
+        scheduleSave()
     }
 }
