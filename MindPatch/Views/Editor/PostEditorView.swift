@@ -26,17 +26,29 @@ struct PostEditorView: View {
     let isNew: Bool
     let boardBlock: Block?
     let onSave: (Block, [Block]) -> Void
+    let canPromoteToFullScreen: Bool
+    let onPromoteToFullScreen: (() -> Void)?
+    let dismissLabel: String
+    let showsDismiss: Bool
 
     init(
         post: Block,
         isNew: Bool = false,
         boardBlock: Block?,
-        onSave: @escaping (Block, [Block]) -> Void
+        onSave: @escaping (Block, [Block]) -> Void,
+        canPromoteToFullScreen: Bool = false,
+        onPromoteToFullScreen: (() -> Void)? = nil,
+        dismissLabel: String = "キャンセル",
+        showsDismiss: Bool = true
     ) {
         self._post = State(initialValue: post)
         self.isNew = isNew
         self.boardBlock = boardBlock
         self.onSave = onSave
+        self.canPromoteToFullScreen = canPromoteToFullScreen
+        self.onPromoteToFullScreen = onPromoteToFullScreen
+        self.dismissLabel = dismissLabel
+        self.showsDismiss = showsDismiss
     }
 
     @State private var focusedBlockId: UUID?
@@ -57,6 +69,40 @@ struct PostEditorView: View {
         // 新規ポスト作成時にタイトルへフォーカスしている場合、必要ならポストを先に保存
         if trigger == .titleEnter || trigger == .emptyTap { persistPost() }
 
+        // --- Empty space tap behavior override ---
+        if trigger == .emptyTap {
+            if let last = blocksForPost.last {
+                if last.type == .image {
+                    // 最後が image → text ブロックを新規追加
+                    let newBlock = Block(
+                        id: UUID(),
+                        type: .text,
+                        content: "",
+                        parentId: last.parentId,
+                        postId: post.id,
+                        boardId: last.boardId,
+                        order: last.order + 1
+                    )
+                    blockStore.insert(newBlock, after: last.id)
+                    focusedBlockId = newBlock.id
+                    blockStore.saveBlocks()
+                    return
+                } else {
+                    // 最後が image 以外 → 追加せず最後のブロックへフォーカス
+                    focusedBlockId = last.id
+                    blockStore.saveBlocks()
+                    return
+                }
+            } else {
+                // ブロックが一つもない → text の新規ブロックを先頭に作成
+                let newBlock = blockStore.createBlock(for: post.id, type: .text)
+                focusedBlockId = newBlock.id
+                blockStore.saveBlocks()
+                return
+            }
+        }
+        // --- End of empty space override ---
+
         // 1) タイトルにフォーカスしているなら、最初のブロックを作る or 末尾へフォーカス移動
         if focusedBlockId == post.id {
             if blocksForPost.isEmpty {
@@ -74,9 +120,11 @@ struct PostEditorView: View {
         // 2) いずれかのブロックにフォーカスしている場合は、その直下に挿入
         if let focusedId = focusedBlockId, let idx = blockStore.blocks.firstIndex(where: { $0.id == focusedId && $0.postId == post.id }) {
             let curr = blockStore.blocks[idx]
+            let baseType = curr.type
+            let newType: BlockType = (trigger == .plusButton && baseType == .image) ? .text : baseType
             let newBlock = Block(
                 id: UUID(),
-                type: curr.type,
+                type: newType,
                 content: "",
                 parentId: curr.parentId,
                 postId: post.id,
@@ -296,39 +344,38 @@ struct PostEditorView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル") {
-                        dismiss()
+                // 左端：キャンセル
+                if showsDismiss {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(dismissLabel) {
+                            dismiss()
+                        }
                     }
                 }
+                // 左上：フルページ（アイコンのみ）
+                ToolbarItem(placement: .navigationBarLeading) {
+                    if canPromoteToFullScreen {
+                        Button {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            finalizeHandwritingIfNeeded(lock: true)
+                            onPromoteToFullScreen?()
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        }
+                        .accessibilityLabel("フルページ")
+                    }
+                }
+                // 右上：ポスト
                 ToolbarItem(placement: .confirmationAction) {
                     Button("ポスト") {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        if isHandwritingMode && !canvasView.drawing.bounds.isEmpty {
-                            let fullImage = canvasView.drawing.image(from: canvasView.bounds, scale: UIScreen.main.scale)
-                            if let trimmed = trimBottomTransparent(from: fullImage) {
-                                let filename = saveImageToDocuments(trimmed)
-                                if let lastBlock = blocksForPost.last {
-                                    let imageBlock = Block(
-                                        id: UUID(),
-                                        type: .image,
-                                        content: filename,
-                                        parentId: lastBlock.parentId,
-                                        postId: lastBlock.postId,
-                                        boardId: lastBlock.boardId,
-                                        order: lastBlock.order + 1
-                                    )
-                                    blockStore.insert(imageBlock, after: lastBlock.id)
-                                    blockStore.saveBlocks()
-                                }
-                            }
-                            canvasView.drawing = PKDrawing()
-                        }
+                        _ = finalizeHandwritingIfNeeded(lock: true)
                         persistPost()
                         onSave(post, blocksForPost)
                         dismiss()
                     }
                 }
+                // 右上：手書き切替
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -337,10 +384,16 @@ struct PostEditorView: View {
                         Image(systemName: isHandwritingMode ? "pencil.slash" : "pencil")
                     }
                 }
+                // 右上：ブロック追加
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        addBlock(trigger: .plusButton)
+                        if isHandwritingMode {
+                            // 描写を保存してブロック化し、ロックせず新しいキャンバスへ
+                            finalizeHandwritingIfNeeded(lock: false)
+                        } else {
+                            addBlock(trigger: .plusButton)
+                        }
                     } label: {
                         Image(systemName: "plus")
                     }
@@ -367,29 +420,47 @@ struct PostEditorView: View {
         blockStore.saveBlocks()
         return newBlock.id
     }
-
-    func toggleHandwritingMode() {
-        if isHandwritingMode {
-            // ON → OFF: 保存処理
-            let fullImage = canvasView.drawing.image(from: canvasView.bounds, scale: UIScreen.main.scale)
-            if let trimmed = trimBottomTransparent(from: fullImage) {
-                let filename = saveImageToDocuments(trimmed)
-                if let lastBlock = blocksForPost.last {
-                    let imageBlock = Block(
-                        id: UUID(),
-                        type: .image,
-                        content: filename,
-                        parentId: lastBlock.parentId,
-                        postId: lastBlock.postId,
-                        boardId: lastBlock.boardId,
-                        order: lastBlock.order + 1
-                    )
-                    blockStore.insert(imageBlock, after: lastBlock.id)
+    
+    /// 手書きキャンバスに描画があれば画像化して保存し、必要に応じてロック（手書きモードOFF）する
+    @discardableResult
+    private func finalizeHandwritingIfNeeded(lock: Bool = true) -> Bool {
+        guard isHandwritingMode, !canvasView.drawing.bounds.isEmpty else { return false }
+        let fullImage = canvasView.drawing.image(from: canvasView.bounds, scale: UIScreen.main.scale)
+        if let trimmed = trimBottomTransparent(from: fullImage) {
+            let filename = saveImageToDocuments(trimmed)
+            if let lastBlock = blocksForPost.last {
+                let imageBlock = Block(
+                    id: UUID(),
+                    type: .image,
+                    content: filename,
+                    parentId: lastBlock.parentId,
+                    postId: lastBlock.postId,
+                    boardId: lastBlock.boardId,
+                    order: lastBlock.order + 1
+                )
+                blockStore.insert(imageBlock, after: lastBlock.id)
+                blockStore.saveBlocks()
+            } else {
+                // ブロックがまだ無い場合は最初の画像ブロックとして追加
+                let imageBlock = blockStore.createBlock(for: post.id, type: .image)
+                if let idx = blockStore.index(of: imageBlock.id) {
+                    var b = blockStore.blocks[idx]
+                    b.content = filename
+                    blockStore.replace(b)
                     blockStore.saveBlocks()
                 }
             }
-            canvasView.drawing = PKDrawing()
-            isHandwritingMode = false
+        }
+        // 次の描写用にキャンバスをリセット
+        canvasView.drawing = PKDrawing()
+        if lock { isHandwritingMode = false }
+        return true
+    }
+    
+    func toggleHandwritingMode() {
+        if isHandwritingMode {
+            // ON → OFF: 保存してロック
+            _ = finalizeHandwritingIfNeeded(lock: true)
         } else {
             // OFF → ON: 表示処理
             isHandwritingMode = true

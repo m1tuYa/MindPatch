@@ -6,6 +6,7 @@ struct TimelineView: View {
     @EnvironmentObject var blockStore: BlockStore
     @State private var focusedBlockId: UUID? = nil
     @State private var isPresentingPostEditor = false
+    @State private var isPresentingFullEditor = false
     @State private var draftPost = Block.emptyPost()
     @State private var showJumpToLatest: Bool = false
     // 初回スクロール制御用
@@ -86,6 +87,7 @@ struct TimelineView: View {
                         }
                     }
                     .padding(.bottom, 8)
+                    .padding(.trailing, 20)
                 }
             }
             .navigationTitle(board?.title ?? "Timeline")
@@ -122,7 +124,27 @@ struct TimelineView: View {
                         post: draftPost,
                         isNew: true,
                         boardBlock: boardBlock(for: draftPost.boardId),
-                        onSave: { _, _ in blockStore.saveBlocks() }
+                        onSave: { _, _ in blockStore.saveBlocks() },
+                        canPromoteToFullScreen: true,
+                        onPromoteToFullScreen: {
+                            isPresentingFullEditor = true
+                            isPresentingPostEditor = false
+                        }
+                    )
+                }
+            }
+            .fullScreenCover(isPresented: $isPresentingFullEditor) {
+                ZStack {
+                    Color.white.ignoresSafeArea()
+                    PostEditorView(
+                        post: draftPost,
+                        isNew: true,
+                        boardBlock: boardBlock(for: draftPost.boardId),
+                        onSave: { _, _ in blockStore.saveBlocks() },
+                        canPromoteToFullScreen: false,
+                        onPromoteToFullScreen: nil,
+                        dismissLabel: "キャンセル",
+                        showsDismiss: true
                     )
                 }
             }
