@@ -26,7 +26,7 @@ struct SidebarView: View {
                 editingBoardId = newBoard.id
                 onSelectAny()
             } label: {
-                Label("+ 新規ボード", systemImage: "plus")
+                Label("新規ボード", systemImage: "plus")
             }
 
             Button {
