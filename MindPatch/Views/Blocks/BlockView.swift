@@ -16,6 +16,7 @@ struct CustomTextView: UIViewRepresentable {
     let onTextChange: ((String) -> Void)?
     let onMoveToPrevBlock: ((_ preferredX: CGFloat?) -> Void)?
     let onMoveToNextBlock: ((_ preferredX: CGFloat?) -> Void)?
+    let onHeightChange: ((CGFloat) -> Void)?
 
     final class ArrowAwareTextView: UITextView {
         var onMoveToPrevBlock: ((_ preferredX: CGFloat?) -> Void)?
@@ -50,7 +51,6 @@ struct CustomTextView: UIViewRepresentable {
                 }
             }
         }
-
     }
 
     func makeUIView(context: Context) -> UITextView {
@@ -60,6 +60,14 @@ struct CustomTextView: UIViewRepresentable {
         textView.isScrollEnabled = false
         textView.backgroundColor = .clear
         textView.textContainerInset = .zero
+        // Ensure soft wrapping within available width (character wrapping for long unbroken text)
+        textView.textContainer.lineBreakMode = .byCharWrapping
+        textView.textContainer.lineFragmentPadding = 0
+        textView.textContainer.widthTracksTextView = false
+        // Allow SwiftUI to drive width and wrap
+        textView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // vertical priorities not forced
         textView.onMoveToPrevBlock = { x in
             context.coordinator.parent.onMoveToPrevBlock?(x)
         }
@@ -68,7 +76,42 @@ struct CustomTextView: UIViewRepresentable {
         }
         context.coordinator.lastAssignedText = text
         textView.text = text
+        DispatchQueue.main.async {
+            let w = max(1, textView.bounds.width)
+            textView.textContainer.widthTracksTextView = false
+            textView.textContainer.size = CGSize(width: w, height: .greatestFiniteMagnitude)
+            let fit = textView.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude))
+            self.onHeightChange?(fit.height)
+        }
         return textView
+    }
+    // iOS 16+: Let SwiftUI ask for a fitting size; compute height based on actual proposed width
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize {
+        // Use proposed width if specified and finite; otherwise fall back to the view's current width
+        let proposedW = proposal.width
+        let currentW = uiView.bounds.width
+        let targetWidth: CGFloat
+        if let w = proposedW, w.isFinite, w > 0 {
+            targetWidth = w
+        } else if currentW > 0 {
+            targetWidth = currentW
+        } else {
+            // Reasonable fallback to avoid huge measurements
+            targetWidth = 320
+        }
+
+        // Configure wrapping for the measurement width
+        uiView.textContainer.lineBreakMode = .byCharWrapping
+        uiView.textContainer.lineFragmentPadding = 0
+        uiView.textContainerInset = .zero
+        uiView.isScrollEnabled = false
+        uiView.textContainer.widthTracksTextView = false
+        uiView.textContainer.size = CGSize(width: targetWidth, height: .greatestFiniteMagnitude)
+
+        // Ask UIKit for a fitting height for that width
+        let size = uiView.sizeThatFits(CGSize(width: targetWidth, height: .greatestFiniteMagnitude))
+        self.onHeightChange?(size.height)
+        return CGSize(width: targetWidth, height: size.height)
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
@@ -115,6 +158,24 @@ struct CustomTextView: UIViewRepresentable {
             }
         }
         // NOTE: Do not force resign on !isFocused to prevent focus tug-of-war.
+
+        // Keep measurement width in sync with actual laid-out width so wrapping stays correct after parent resizes
+        let currentWidth = uiView.bounds.width
+        if currentWidth > 0 && abs(uiView.textContainer.size.width - currentWidth) > 0.5 {
+            uiView.textContainer.widthTracksTextView = false
+            uiView.textContainer.size = CGSize(width: currentWidth, height: .greatestFiniteMagnitude)
+        }
+        let fit = uiView.sizeThatFits(CGSize(width: max(1, currentWidth), height: .greatestFiniteMagnitude))
+        self.onHeightChange?(fit.height)
+        DispatchQueue.main.async {
+            let w2 = uiView.bounds.width
+            if w2 > 0 {
+                uiView.textContainer.widthTracksTextView = false
+                uiView.textContainer.size = CGSize(width: w2, height: .greatestFiniteMagnitude)
+                let fit2 = uiView.sizeThatFits(CGSize(width: w2, height: .greatestFiniteMagnitude))
+                self.onHeightChange?(fit2.height)
+            }
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -137,6 +198,11 @@ struct CustomTextView: UIViewRepresentable {
             parent.text = textView.text
             parent.onTextChange?(textView.text)
             lastAssignedText = textView.text
+            let w = max(1, textView.bounds.width)
+            textView.textContainer.widthTracksTextView = false
+            textView.textContainer.size = CGSize(width: w, height: .greatestFiniteMagnitude)
+            let fit = textView.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude))
+            parent.onHeightChange?(fit.height)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -251,12 +317,14 @@ struct BlockView: View {
 
     @State private var preferredXForFocus: CGFloat? = nil
     @State private var focusEdgeIsBottom: Bool? = nil
+    @State private var measuredTextHeight: CGFloat = 0
     var onMoveToPrevBlock: ((_ preferredX: CGFloat?) -> Void)? = nil
     var onMoveToNextBlock: ((_ preferredX: CGFloat?) -> Void)? = nil
 
     var body: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .top) {
             VStack {
+                Spacer()
                 if focusedBlockId == block.id {
                     Menu {
                         Button("削除", role: .destructive) {
@@ -312,14 +380,15 @@ struct BlockView: View {
                     } label: {
                         Image(systemName: "line.3.horizontal")
                             .foregroundColor(.gray)
-                            .padding(.trailing, 4)
                     }
                 } else {
                     Color.clear
-                        .frame(width: 20)
-                        .padding(.trailing, 4)
+                        .frame(width: 20, height: 20)
                 }
+                Spacer()
             }
+            .frame(width: 24, height: max(22, measuredTextHeight))
+            .padding(.trailing, 4)
 
             VStack(alignment: .leading) {
                 switch block.type {
@@ -356,8 +425,12 @@ struct BlockView: View {
                             blockStore.replace(updated)
                         },
                         onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
-                        onMoveToNextBlock: { x in onMoveToNextBlock?(x) }
+                        onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
+                        onHeightChange: { h in measuredTextHeight = h }
                     )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
+                    .frame(height: max(22, measuredTextHeight))
                 case .heading1:
                     CustomTextView(
                         text: $block.content,
@@ -391,10 +464,14 @@ struct BlockView: View {
                             blockStore.replace(updated)
                         },
                         onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
-                        onMoveToNextBlock: { x in onMoveToNextBlock?(x) }
+                        onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
+                        onHeightChange: { h in measuredTextHeight = h }
                     )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .font(.title2)
                     .bold()
+                    .layoutPriority(1)
+                    .frame(height: max(22, measuredTextHeight))
                 case .heading2:
                     CustomTextView(
                         text: $block.content,
@@ -428,10 +505,14 @@ struct BlockView: View {
                             blockStore.replace(updated)
                         },
                         onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
-                        onMoveToNextBlock: { x in onMoveToNextBlock?(x) }
+                        onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
+                        onHeightChange: { h in measuredTextHeight = h }
                     )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .font(.title3)
                     .bold()
+                    .layoutPriority(1)
+                    .frame(height: max(22, measuredTextHeight))
                 case .list:
                     HStack(alignment: .top) {
                         Text("•")
@@ -467,8 +548,12 @@ struct BlockView: View {
                                 blockStore.replace(updated)
                             },
                             onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
-                            onMoveToNextBlock: { x in onMoveToNextBlock?(x) }
+                            onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
+                            onHeightChange: { h in measuredTextHeight = h }
                         )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+                        .frame(height: max(22, measuredTextHeight))
                     }
                 case .numberedList:
                     HStack(alignment: .top) {
@@ -509,8 +594,12 @@ struct BlockView: View {
                                 blockStore.replace(updated)
                             },
                             onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
-                            onMoveToNextBlock: { x in onMoveToNextBlock?(x) }
+                            onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
+                            onHeightChange: { h in measuredTextHeight = h }
                         )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+                        .frame(height: max(22, measuredTextHeight))
                     }
                 case .checkbox:
                     HStack {
@@ -547,8 +636,12 @@ struct BlockView: View {
                                 blockStore.replace(updated)
                             },
                             onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
-                            onMoveToNextBlock: { x in onMoveToNextBlock?(x) }
+                            onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
+                            onHeightChange: { h in measuredTextHeight = h }
                         )
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
+                        .frame(height: max(22, measuredTextHeight))
                     }
                 case .image:
                     if let uiImage = loadImageFromDocuments(block.content) {
