@@ -659,6 +659,7 @@ struct BlockView: View {
             }
         }
         .padding(.leading, CGFloat(indentLevel) * 20)
+        .padding(.vertical, 4) // ブロック間の行間をわずかに広く
         .onChange(of: focusedBlockId) { _, _ in
             // No-op: focus is reflected by UIKit callbacks; avoid mutating during updates
         }
