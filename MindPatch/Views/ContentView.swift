@@ -3,35 +3,26 @@ import SwiftUI
 struct ContentView: View {
     @State private var selectedBoard: Board? = nil
     @StateObject private var blockStore = BlockStore()
-    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
+    @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            Group {
-                if width < 700 {
-                    // コンパクト幅（Split View など）ではサイドバーを出さずに、タイムラインを優先表示
-                    TimelineView(board: selectedBoard)
-                } else {
-                    // 十分な幅では2カラム（サイドバー + タイムライン）
-                    NavigationSplitView(columnVisibility: $columnVisibility) {
-                        SidebarView(
-                            selectedBoard: $selectedBoard,
-                            onSelectAny: {
-                                // 2カラム時はシステムに任せる
-                            }
-                        )
-                    } detail: {
-                        TimelineView(board: selectedBoard)
-                            .toolbar { }
-                    }
-                    .navigationSplitViewStyle(.balanced)
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SidebarView(
+                selectedBoard: $selectedBoard,
+                onSelectAny: {
+                    // サイドバーでの選択後は常にタイムラインをメインに戻す
+                    columnVisibility = .detailOnly
                 }
-            }
-            .onChange(of: width) { _, newWidth in
-                // 幅が十分なら自動、狭ければ detailOnly に（2カラムケースのみ意味がある）
-                columnVisibility = (newWidth < 700) ? .detailOnly : .automatic
-            }
+            )
+        } detail: {
+            TimelineView(board: selectedBoard)
+        }
+        .navigationSplitViewStyle(.balanced)
+        // アプリ起動やサイズ変化で自動的に列が出ても、常にタイムラインをメインに
+        .onAppear { columnVisibility = .detailOnly }
+        .onChange(of: columnVisibility) { _, newValue in
+            // どんな理由でも .detailOnly 以外になったら即座に戻す（常にタイムラインをメインに）
+            if newValue != .detailOnly { columnVisibility = .detailOnly }
         }
         .environmentObject(blockStore)
     }
