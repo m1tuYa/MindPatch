@@ -9,6 +9,8 @@ struct TimelineView: View {
     @State private var isPresentingFullEditor = false
     @State private var draftPost = Block.emptyPost()
     @State private var showJumpToLatest: Bool = false
+    // Viewport height for visibility checks
+    @State private var viewportHeight: CGFloat = 0
     // 初回スクロール制御用
     @State private var initialScrollPositionId: UUID? = nil
     @State private var didSetInitialPosition = false
@@ -45,30 +47,69 @@ struct TimelineView: View {
                     }
                 }
                 .scrollPosition(id: $initialScrollPositionId, anchor: newestOnTop ? .top : .bottom)
+                .coordinateSpace(name: "timelineScroll")
+                .background(
+                    GeometryReader { vp in
+                        Color.clear
+                            .onAppear { viewportHeight = vp.size.height }
+                            .onChange(of: vp.size) { _, newSize in
+                                viewportHeight = newSize.height
+                            }
+                    }
+                )
 
                 VStack {
-                    Spacer()
-                    if let latestId = latestAnchorPostId(), showJumpToLatest {
-                        HStack {
-                            Spacer()
-                            Button(action: {
-                                withAnimation(.easeInOut) {
-                                    proxy.scrollTo(latestId, anchor: newestOnTop ? .top : .bottom)
+                    if newestOnTop {
+                        // Top-center when jumping up to latest
+                        if let latestId = latestAnchorPostId(), showJumpToLatest {
+                            HStack {
+                                Spacer()
+                                Button(action: {
+                                    withAnimation(.easeInOut) {
+                                        proxy.scrollTo(latestId, anchor: .top)
+                                    }
+                                }) {
+                                    Image(systemName: "chevron.up.circle.fill")
+                                        .resizable()
+                                        .frame(width: 28, height: 28)
+                                        .padding(12)
+                                        .background(Color(.systemBackground))
+                                        .clipShape(Circle())
+                                        .shadow(radius: 4)
                                 }
-                            }) {
-                                Image(systemName: newestOnTop ? "chevron.up.circle.fill" : "chevron.down.circle.fill")
-                                    .resizable()
-                                    .frame(width: 28, height: 28)
-                                    .padding(12)
-                                    .background(Color(.systemBackground))
-                                    .clipShape(Circle())
-                                    .shadow(radius: 4)
+                                Spacer()
                             }
-                            Spacer()
+                            .transition(.opacity)
+                            .padding(.top, 6)
                         }
-                        .transition(.opacity)
-                        .padding(.bottom, 6)
+                        Spacer()
+                    } else {
+                        // Bottom-center when jumping down to latest
+                        Spacer()
+                        if let latestId = latestAnchorPostId(), showJumpToLatest {
+                            HStack {
+                                Spacer()
+                                Button(action: {
+                                    withAnimation(.easeInOut) {
+                                        proxy.scrollTo(latestId, anchor: .bottom)
+                                    }
+                                }) {
+                                    Image(systemName: "chevron.down.circle.fill")
+                                        .resizable()
+                                        .frame(width: 28, height: 28)
+                                        .padding(12)
+                                        .background(Color(.systemBackground))
+                                        .clipShape(Circle())
+                                        .shadow(radius: 4)
+                                }
+                                Spacer()
+                            }
+                            .transition(.opacity)
+                            .padding(.bottom, 6)
+                        }
                     }
+
+                    // FAB stays bottom-right as before
                     HStack {
                         Spacer()
                         Button(action: {
@@ -91,6 +132,25 @@ struct TimelineView: View {
                 }
             }
             .navigationTitle(board?.title ?? "Timeline")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        // 並び替えモード
+                        Picker("並び替え", selection: $sortMode) {
+                            ForEach(SortMode.allCases, id: \.self) { mode in
+                                Text(mode.title).tag(mode)
+                            }
+                        }
+                        // 新しい順を上に表示（Twitterライク）
+                        Toggle(isOn: $newestOnTop) {
+                            Text("新しい順を上に表示")
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down.circle")
+                    }
+                    .accessibilityLabel("並び替え")
+                }
+            }
             .sheet(isPresented: $isPresentingPostEditor) {
                 ZStack {
                     Color.white.ignoresSafeArea()
@@ -168,7 +228,7 @@ struct TimelineView: View {
                         GeometryReader { proxy in
                             Color.clear
                                 .onAppear { updateJumpButtonVisibility(with: proxy) }
-                                .onChange(of: proxy.frame(in: .global)) { _, _ in
+                                .onChange(of: proxy.frame(in: .named("timelineScroll"))) { _, _ in
                                     updateJumpButtonVisibility(with: proxy)
                                 }
                         }
@@ -267,20 +327,23 @@ struct TimelineView: View {
 
     /// Update the visibility of the jump-to-latest button based on whether the latest row is sufficiently on screen.
     private func updateJumpButtonVisibility(with proxy: GeometryProxy) {
-        let frame = proxy.frame(in: .global)
-        let screen = UIScreen.main.bounds
+        // Measure the latest row relative to our ScrollView coordinate space
+        let frame = proxy.frame(in: .named("timelineScroll"))
+        // If viewportHeight is zero (early), avoid toggling until we have a size
+        guard viewportHeight > 0 else { return }
 
-        // Consider "visible enough" if at least 30% of the latest row is on-screen.
-        let intersection = frame.intersection(screen)
-        let visibleRatio = (intersection.height > 0 && frame.height > 0) ? (intersection.height / frame.height) : 0
+        // Visible when the top-aligned latest is at/within the top edge (newestOnTop)
+        // or when bottom-aligned latest is at/within the bottom edge (!newestOnTop)
+        let isVisible: Bool
+        if newestOnTop {
+            isVisible = frame.minY >= 0 && frame.minY < viewportHeight
+        } else {
+            isVisible = frame.maxY <= viewportHeight && frame.maxY > 0
+        }
 
-        // Show the button when the latest row is mostly off-screen.
-        let shouldShow = visibleRatio < 0.3
+        let shouldShow = !isVisible
         if showJumpToLatest != shouldShow {
-            // Avoid state churn in fast scrolling
-            DispatchQueue.main.async {
-                showJumpToLatest = shouldShow
-            }
+            DispatchQueue.main.async { showJumpToLatest = shouldShow }
         }
     }
 }
