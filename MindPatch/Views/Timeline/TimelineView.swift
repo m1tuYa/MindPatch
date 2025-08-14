@@ -91,32 +91,6 @@ struct TimelineView: View {
                 }
             }
             .navigationTitle(board?.title ?? "Timeline")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        // Sort choices
-                        Picker("並び替え", selection: $sortMode) {
-                            Text(SortMode.customOrder.title).tag(SortMode.customOrder)
-                            Text(SortMode.updatedDesc.title).tag(SortMode.updatedDesc)
-                            Text(SortMode.updatedAsc.title).tag(SortMode.updatedAsc)
-                            Text(SortMode.createdDesc.title).tag(SortMode.createdDesc)
-                            Text(SortMode.createdAsc.title).tag(SortMode.createdAsc)
-                        }
-                        .pickerStyle(.inline)
-
-                        Divider()
-
-                        // Scroll direction preference
-                        Picker("スクロール方向", selection: $newestOnTop) {
-                            Text("新しい順を上（上に遡る）").tag(true)
-                            Text("新しい順を下（下に遡る）").tag(false)
-                        }
-                        .pickerStyle(.inline)
-                    } label: {
-                        Label("Sort", systemImage: "arrow.up.arrow.down")
-                    }
-                }
-            }
             .sheet(isPresented: $isPresentingPostEditor) {
                 ZStack {
                     Color.white.ignoresSafeArea()
