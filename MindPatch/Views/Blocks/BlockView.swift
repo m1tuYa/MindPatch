@@ -377,6 +377,18 @@ struct BlockView: View {
                                 blockStore.saveBlocks()
                             }
                         }
+                        Button("派生ポストを作成") {
+                            var post = blockStore.createPost(boardId: block.boardId)
+                            // タイトル（post.content）に、このブロックのテキストを反映
+                            post.content = block.content
+                            var props = post.props ?? [:]
+                            props["relationType"] = AnyCodable("branch")
+                            props["relationParentId"] = AnyCodable(block.id.uuidString)
+                            props["relationParentType"] = AnyCodable("block")
+                            post.props = props
+                            blockStore.replace(post)
+                            blockStore.saveBlocks()
+                        }
                     } label: {
                         Image(systemName: "line.3.horizontal")
                             .foregroundColor(.gray)
