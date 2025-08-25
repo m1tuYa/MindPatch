@@ -130,6 +130,70 @@ struct Block: Identifiable, Codable, Equatable, Hashable {
     var isCollapsed: Bool?
     var style: String?
     var props: [String: AnyCodable]?
+
+    // MARK: - Relationship props (typed accessors)
+    var threadRootId: UUID? {
+        get {
+            if let v = props?["threadRootId"]?.value as? String { return UUID(uuidString: v) }
+            if let u = props?["threadRootId"]?.value as? UUID { return u }
+            return nil
+        }
+        set {
+            var p = props ?? [:]
+            p["threadRootId"] = newValue.map { AnyCodable($0.uuidString) }
+            props = p
+        }
+    }
+
+    var threadPrevId: UUID? {
+        get {
+            if let v = props?["threadPrevId"]?.value as? String { return UUID(uuidString: v) }
+            if let u = props?["threadPrevId"]?.value as? UUID { return u }
+            return nil
+        }
+        set {
+            var p = props ?? [:]
+            p["threadPrevId"] = newValue.map { AnyCodable($0.uuidString) }
+            props = p
+        }
+    }
+
+    var threadSeq: Int? {
+        get { props?["threadSeq"]?.value as? Int }
+        set {
+            var p = props ?? [:]
+            if let v = newValue { p["threadSeq"] = AnyCodable(v) } else { p.removeValue(forKey: "threadSeq") }
+            props = p
+        }
+    }
+
+    var branchParentBlockId: UUID? {
+        get {
+            if let v = props?["branchParentBlockId"]?.value as? String { return UUID(uuidString: v) }
+            if let u = props?["branchParentBlockId"]?.value as? UUID { return u }
+            return nil
+        }
+        set {
+            var p = props ?? [:]
+            p["branchParentBlockId"] = newValue.map { AnyCodable($0.uuidString) }
+            props = p
+        }
+    }
+
+    var quoteParentPostId: UUID? {
+        get {
+            if let v = props?["quoteParentPostId"]?.value as? String { return UUID(uuidString: v) }
+            if let u = props?["quoteParentPostId"]?.value as? UUID { return u }
+            return nil
+        }
+        set {
+            var p = props ?? [:]
+            p["quoteParentPostId"] = newValue.map { AnyCodable($0.uuidString) }
+            props = p
+        }
+    }
+
+    var isPost: Bool { self.type == .post }
 }
 
 struct AnyCodable: Codable, Equatable, Hashable {

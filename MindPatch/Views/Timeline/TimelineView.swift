@@ -408,13 +408,10 @@ struct TimelineView: View {
     }
 
     // MARK: - Thread helpers & item model
-    /// 親を辿ってスレッドのルートポストを返す
+    /// スレッドのルートポスト（propsベース）
     private func threadRoot(of post: Block) -> Block {
-        var curr = post
-        while let pid = curr.parentId, let parent = blockStore.blocks.first(where: { $0.id == pid && $0.type == .post }) {
-            curr = parent
-        }
-        return curr
+        let rootId = post.threadRootId ?? post.id
+        return blockStore.findPost(by: rootId) ?? post
     }
 
     /// タイムライン描画用のアイテム
@@ -428,36 +425,28 @@ struct TimelineView: View {
             }
         }
     }
-    /// 指定 rootId のフルスレッド（非連続も含む）を時系列で返す
+    /// 指定 rootId のフルスレッド（時系列順=threadSeq昇順 / フォールバックは日付）
     private func fullThread(for rootId: UUID) -> [Block] {
-        blockStore.blocks
-            .filter { $0.type == .post && threadRoot(of: $0).id == rootId }
-            .sorted { (a, b) in
-                let ad = a.createdAt ?? a.updatedAt ?? .distantPast
-                let bd = b.createdAt ?? b.updatedAt ?? .distantPast
-                return ad < bd
-            }
+        blockStore.posts(inThreadRoot: rootId)
     }
     /// クラスタ（同一rootで隣接して現れた区間）の代表ポストを選ぶ
-    /// 方針: クラスタ内で最も親に近い（= parentId がクラスタ内に存在しない）ポストを代表にする
+    /// 方針: クラスタ内で「直前の兄(threadPrevId) がクラスタ内に存在しない」ものを代表にする
     private func representativeHead(in posts: [Block]) -> Block {
         guard posts.count > 1 else { return posts.first! }
         let idSet = Set(posts.map { $0.id })
-        // 親がクラスタ内に「いない」ものが候補
-        let candidates = posts.filter { p in
-            guard let pid = p.parentId else { return true }
-            return !idSet.contains(pid)
-        }
-        if let head = candidates.min(by: { (a, b) in
-            // 安定化：古い方を優先（createdAt → updatedAt）
-            let ad = a.createdAt ?? a.updatedAt ?? .distantPast
-            let bd = b.createdAt ?? b.updatedAt ?? .distantPast
-            return ad < bd
+        // prev がクラスタ内にいない＝その区間の先頭
+        if let head = posts.first(where: { p in
+            guard let prev = p.threadPrevId else { return true }
+            return !idSet.contains(prev)
         }) {
             return head
         }
-        // 念のためフォールバック
-        return posts.first!
+        // 念のためフォールバック：最も古いもの
+        return posts.min(by: { (a, b) in
+            let ad = a.createdAt ?? a.updatedAt ?? .distantPast
+            let bd = b.createdAt ?? b.updatedAt ?? .distantPast
+            return ad < bd
+        }) ?? posts.first!
     }
 
     private func clusteredItems() -> [TimelineItem] {
@@ -471,7 +460,7 @@ struct TimelineView: View {
             if buffer.count >= 2 {
                 let rootId = currentRoot ?? buffer.first!.id
                 // root に属する全ポスト件数（非連続も含む合計）
-                let total = blockStore.blocks.filter { $0.type == .post && threadRoot(of: $0).id == rootId }.count
+                let total = blockStore.posts(inThreadRoot: rootId).count
                 result.append(.cluster(rootId: rootId, posts: buffer, total: total))
             } else {
                 result.append(.single(buffer[0]))
@@ -480,7 +469,7 @@ struct TimelineView: View {
         }
 
         for p in posts {
-            let root = threadRoot(of: p).id
+            let root = p.threadRootId ?? p.id
             if currentRoot == nil || currentRoot == root {
                 currentRoot = root
                 buffer.append(p)

@@ -89,13 +89,10 @@ struct PostView: View {
         return s
     }
     
-    /// 引用ポストの親（引用元）を取得
+    /// 引用ポストの親（引用元）を取得（新propsベース）
     private var quotedParent: Block? {
-        guard let props = post.props,
-              let t = props["relationType"], (t.value as? String) == "quote",
-              let pidStr = props["relationParentId"]?.value as? String,
-              let pid = UUID(uuidString: pidStr) else { return nil }
-        return blockStore.blocks.first { $0.id == pid && $0.type == .post }
+        guard let pid = post.quoteParentPostId else { return nil }
+        return blockStore.findPost(by: pid)
     }
 
     var body: some View {
@@ -204,30 +201,11 @@ struct PostView: View {
 
                 Menu {
                     Button("連続ポストを作成") {
-                        var new = blockStore.createPost(boardId: post.boardId)
-                        // タイトル自動採番: "<親タイトル> (n)"
-                        let n = threadNextIndex(after: post)
-                        let rawBase = post.content.isEmpty ? "無題" : post.content
-                        let base = stripTrailingIndex(rawBase)
-                        new.content = "\(base) (\(n))"
-                        // thread: 親はポスト
-                        new.parentId = post.id
-                        var props = new.props ?? [:]
-                        props["relationType"] = AnyCodable("thread")
-                        props["relationParentId"] = AnyCodable(post.id.uuidString)
-                        props["relationParentType"] = AnyCodable("post")
-                        new.props = props
-                        blockStore.replace(new)
+                        let new = blockStore.createThreadNext(after: post)
                         draftRelated = new
                     }
                     Button("引用ポストを作成") {
-                        var new = blockStore.createPost(boardId: post.boardId)
-                        var props = new.props ?? [:]
-                        props["relationType"] = AnyCodable("quote")
-                        props["relationParentId"] = AnyCodable(post.id.uuidString)
-                        props["relationParentType"] = AnyCodable("post")
-                        new.props = props
-                        blockStore.replace(new)
+                        let new = blockStore.createQuote(from: post)
                         draftRelated = new
                     }
                     Button("編集") { isPresentingEditor = true }

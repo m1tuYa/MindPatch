@@ -12,6 +12,101 @@ protocol BlocksRepository {
     var documentFileURL: URL { get }
 }
 
+// MARK: - Thread indexing helpers
+extension BlockStore {
+    func posts(inThreadRoot root: UUID) -> [Block] {
+        blocks.filter { $0.isPost && $0.threadRootId == root }
+              .sorted { (a, b) in
+                  if let sa = a.threadSeq, let sb = b.threadSeq, sa != sb { return sa < sb }
+                  let ad = a.createdAt ?? a.updatedAt ?? .distantPast
+                  let bd = b.createdAt ?? b.updatedAt ?? .distantPast
+                  return ad < bd
+              }
+    }
+
+    func maxSeq(forRoot root: UUID) -> Int? {
+        posts(inThreadRoot: root).compactMap { $0.threadSeq }.max()
+    }
+
+    func findNext(wherePrev prevId: UUID) -> Block? {
+        blocks.first { $0.isPost && $0.threadPrevId == prevId }
+    }
+
+    func findPost(by id: UUID) -> Block? {
+        blocks.first { $0.id == id && $0.isPost }
+    }
+
+    // MARK: - Relationship creation APIs
+    @discardableResult
+    func createThreadNext(after post: Block) -> Block {
+        precondition(post.isPost, "createThreadNext requires a post")
+        let root = post.threadRootId ?? post.id
+        let nextSeq = (maxSeq(forRoot: root) ?? 0) + 1
+        var new = createPost(boardId: post.boardId)
+        new.threadRootId = root
+        new.threadPrevId = post.id
+        new.threadSeq = nextSeq
+        // タイトルに連番を反映（末尾の (数字) を剥がしてから付与）
+        let base = post.content.replacingOccurrences(of: #"\s*\(\d+\)$"#, with: "", options: .regularExpression)
+        new.content = base.isEmpty ? "(\(nextSeq))" : "\(base) (\(nextSeq))"
+        replace(new)
+        saveBlocks()
+        return new
+    }
+
+    @discardableResult
+    func createBranch(from block: Block) -> Block {
+        var post = createPost(boardId: block.boardId)
+        post.content = block.content
+        post.branchParentBlockId = block.id
+        replace(post)
+        saveBlocks()
+        return post
+    }
+
+    @discardableResult
+    func createQuote(from parent: Block) -> Block {
+        precondition(parent.isPost, "createQuote requires a parent post")
+        var post = createPost(boardId: parent.boardId)
+        if post.content.isEmpty {
+            post.content = parent.content.isEmpty ? "引用" : "引用: \(parent.content)"
+        }
+        post.quoteParentPostId = parent.id
+        replace(post)
+        saveBlocks()
+        return post
+    }
+
+    // MARK: - Minimal validation
+    func validateRelationships() {
+        let posts = blocks.filter { $0.isPost }
+        var seqSet = Set<String>()
+        for p in posts {
+            if let root = p.threadRootId {
+                if p.threadPrevId == nil && root != p.id {
+                    // ルートなのに self.id 以外を指している → 自動修正
+                    if let idx = index(of: p.id) {
+                        var fix = blocks[idx]
+                        fix.threadRootId = p.id
+                        blocks[idx] = fix
+                    }
+                }
+                if let s = p.threadSeq {
+                    let key = "\(root.uuidString)#\(s)"
+                    assert(!seqSet.contains(key), "Duplicate (root, seq): \(key)")
+                    seqSet.insert(key)
+                }
+            }
+            if let qp = p.quoteParentPostId {
+                assert(findPost(by: qp) != nil, "Invalid quoteParentPostId for \(p.id)")
+            }
+            if let bp = p.branchParentBlockId {
+                assert(blocks.contains(where: { $0.id == bp }), "Invalid branchParentBlockId for \(p.id)")
+            }
+        }
+    }
+}
+
 // Default JSON repository that reads/writes blockData.json atomically.
 // Internally, it can still reuse existing static helpers if needed later.
 struct JSONBlocksRepository: BlocksRepository {
