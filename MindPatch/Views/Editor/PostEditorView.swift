@@ -15,8 +15,98 @@ private extension View {
         )
         .onPreferenceChange(_ViewFrameKey.self, perform: handler)
     }
+
 }
 
+// MARK: - Zoomable + Scrollable SwiftUI container
+struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
+    var minScale: CGFloat = 0.5
+    var maxScale: CGFloat = 4.0
+    var resetZoomOnUpdate: Bool = false
+    @ViewBuilder var content: () -> Content
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        let scroll = UIScrollView()
+        scroll.minimumZoomScale = minScale
+        scroll.maximumZoomScale = maxScale
+        scroll.zoomScale = 1.0
+        scroll.bouncesZoom = true
+        scroll.alwaysBounceVertical = true
+        scroll.alwaysBounceHorizontal = false
+        scroll.showsVerticalScrollIndicator = true
+        scroll.showsHorizontalScrollIndicator = true
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.delegate = context.coordinator
+
+        // Prevent scrolling/zooming on Apple Pencil touches (so Pencil strokes never pan/zoom the view)
+        if #available(iOS 13.4, *) {
+            // Allow finger (.direct) touches to control scrolling/zooming, but exclude .pencil
+            scroll.panGestureRecognizer.allowedTouchTypes = [
+                NSNumber(value: UITouch.TouchType.direct.rawValue)
+            ]
+            if let pinch = scroll.pinchGestureRecognizer {
+                pinch.allowedTouchTypes = [
+                    NSNumber(value: UITouch.TouchType.direct.rawValue)
+                ]
+            }
+        }
+
+        // container view that will be zoomed
+        let container = UIView()
+        container.backgroundColor = .clear
+        scroll.addSubview(container)
+        container.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            container.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            container.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            container.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            // Fit width to scroll frame so content takes device width and grows vertically
+            container.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
+        ])
+
+        // host SwiftUI hierarchy inside container
+        let host = UIHostingController(rootView: content())
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        host.view.backgroundColor = .clear
+        container.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: container.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+
+        context.coordinator.scrollView = scroll
+        context.coordinator.containerView = container
+        context.coordinator.hostingController = host
+
+        let vc = UIViewController()
+        vc.view = scroll
+        return vc
+    }
+
+    func updateUIViewController(_ vc: UIViewController, context: Context) {
+        guard let host = context.coordinator.hostingController,
+              let scroll = context.coordinator.scrollView else { return }
+        host.rootView = content()
+        if resetZoomOnUpdate, scroll.zoomScale != 1.0 {
+            scroll.setZoomScale(1.0, animated: false)
+        }
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var scrollView: UIScrollView?
+        weak var containerView: UIView?
+        weak var hostingController: UIHostingController<Content>?
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { containerView }
+        // No double-tap zoom recognizer added → effectively disabled
+    }
+}
+
+// NOTE: PostEditorView is now intended to be presented full-screen only. Any sheet-based presentation should be migrated to fullScreenCover or push navigation.
 struct PostEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var blockStore: BlockStore
@@ -26,8 +116,6 @@ struct PostEditorView: View {
     let isNew: Bool
     let boardBlock: Block?
     let onSave: (Block, [Block]) -> Void
-    let canPromoteToFullScreen: Bool
-    let onPromoteToFullScreen: (() -> Void)?
     let dismissLabel: String
     let showsDismiss: Bool
 
@@ -36,8 +124,6 @@ struct PostEditorView: View {
         isNew: Bool = false,
         boardBlock: Block?,
         onSave: @escaping (Block, [Block]) -> Void,
-        canPromoteToFullScreen: Bool = false,
-        onPromoteToFullScreen: (() -> Void)? = nil,
         dismissLabel: String = "キャンセル",
         showsDismiss: Bool = true
     ) {
@@ -45,8 +131,6 @@ struct PostEditorView: View {
         self.isNew = isNew
         self.boardBlock = boardBlock
         self.onSave = onSave
-        self.canPromoteToFullScreen = canPromoteToFullScreen
-        self.onPromoteToFullScreen = onPromoteToFullScreen
         self.dismissLabel = dismissLabel
         self.showsDismiss = showsDismiss
     }
@@ -195,7 +279,7 @@ struct PostEditorView: View {
 
     var body: some View {
         return NavigationView {
-            ScrollView {
+            ZoomHostingScrollView(minScale: 0.5, maxScale: 4.0, resetZoomOnUpdate: true) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 8) {
                         Button {
@@ -278,6 +362,7 @@ struct PostEditorView: View {
                             blockStore.saveBlocks()
                         }
                     )
+                    .allowsHitTesting(!isHandwritingMode)
 
                     if !isHandwritingMode {
                         Spacer()
@@ -290,26 +375,23 @@ struct PostEditorView: View {
                     }
 
                     if isHandwritingMode {
-                        GeometryReader { geometry in
-                            HStack(alignment: .center, spacing: 0) {
-                                VStack {
-                                    Color.clear
-                                        .frame(width: 20)
-                                        .padding(.trailing, 4)
-                                }
-                                HandwritingCanvasView(canvasView: $canvasView)
-                                    .frame(width: geometry.size.width - 24, height: 400)
-                            }
+                        HStack(alignment: .center, spacing: 0) {
+                            Color.clear
+                                .frame(width: 20)
+                                .padding(.trailing, 4)
+
+                            HandwritingCanvasView(canvasView: $canvasView)
+                                .frame(maxWidth: .infinity, minHeight: 280, maxHeight: 280)
+                                .background(Color.white)
+                                .overlay(Rectangle().stroke(Color.gray.opacity(0.3), lineWidth: 1))
+                                .clipped()
+                                .zIndex(1)
                         }
-                        .frame(height: 400)
                     }
 
                     Spacer(minLength: 32)
                 }
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    addBlock(trigger: .emptyTap)
-                }
                 .padding(.horizontal)
             }
             .onAppear {
@@ -328,19 +410,6 @@ struct PostEditorView: View {
                         Button(dismissLabel) {
                             dismiss()
                         }
-                    }
-                }
-                // 左上：フルページ（アイコンのみ）
-                ToolbarItem(placement: .navigationBarLeading) {
-                    if canPromoteToFullScreen {
-                        Button {
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                            finalizeHandwritingIfNeeded(lock: true)
-                            onPromoteToFullScreen?()
-                        } label: {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        }
-                        .accessibilityLabel("フルページ")
                     }
                 }
                 // 右上：ポスト
@@ -441,6 +510,7 @@ struct PostEditorView: View {
             _ = finalizeHandwritingIfNeeded(lock: true)
         } else {
             // OFF → ON: 表示処理
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             isHandwritingMode = true
         }
     }
@@ -482,17 +552,6 @@ struct PostEditorView: View {
     }
 }
 
-struct HandwritingCanvasView: UIViewRepresentable {
-    @Binding var canvasView: PKCanvasView
-
-    func makeUIView(context: Context) -> PKCanvasView {
-        canvasView.backgroundColor = .clear
-        canvasView.drawingPolicy = .anyInput
-        return canvasView
-    }
-
-    func updateUIView(_ uiView: PKCanvasView, context: Context) {}
-}
 
 private struct BoardPickerPopover: View {
     @EnvironmentObject var blockStore: BlockStore
@@ -586,3 +645,4 @@ private struct BoardPickerPopover: View {
         return board.id
     }
 }
+

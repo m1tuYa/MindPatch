@@ -11,7 +11,6 @@ struct TimelineView: View {
     @EnvironmentObject var blockStore: BlockStore
     @State private var focusedBlockId: UUID? = nil
     @State private var isPresentingPostEditor = false
-    @State private var isPresentingFullEditor = false
     @State private var draftPost = Block.emptyPost()
     @State private var showJumpToLatest: Bool = false
     // Viewport height for visibility checks
@@ -158,34 +157,14 @@ struct TimelineView: View {
                     .accessibilityLabel("並び替え")
                 }
             }
-            .sheet(isPresented: $isPresentingPostEditor) {
+            .fullScreenCover(isPresented: $isPresentingPostEditor) {
                 ZStack {
                     Color.white.ignoresSafeArea()
                     PostEditorView(
                         post: draftPost,
                         isNew: true,
                         boardBlock: boardBlock(for: draftPost.boardId),
-                        onSave: { _, _ in blockStore.saveBlocks() },
-                        canPromoteToFullScreen: true,
-                        onPromoteToFullScreen: {
-                            isPresentingFullEditor = true
-                            isPresentingPostEditor = false
-                        }
-                    )
-                }
-            }
-            .fullScreenCover(isPresented: $isPresentingFullEditor) {
-                ZStack {
-                    Color.white.ignoresSafeArea()
-                    PostEditorView(
-                        post: draftPost,
-                        isNew: true,
-                        boardBlock: boardBlock(for: draftPost.boardId),
-                        onSave: { _, _ in blockStore.saveBlocks() },
-                        canPromoteToFullScreen: false,
-                        onPromoteToFullScreen: nil,
-                        dismissLabel: "キャンセル",
-                        showsDismiss: true
+                        onSave: { _, _ in blockStore.saveBlocks() }
                     )
                 }
             }

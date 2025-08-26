@@ -146,7 +146,7 @@ struct PostView: View {
             // 外部から誤って既存ブロックにフォーカスが渡っても無効化
             if focusedBlockId != editableBlockId { focusedBlockId = nil }
         }
-        .sheet(isPresented: $isPresentingEditor) {
+        .fullScreenCover(isPresented: $isPresentingEditor) {
             PostEditorView(
                 post: post,
                 boardBlock: boardBlock,
@@ -157,7 +157,7 @@ struct PostView: View {
             )
             .environmentObject(blockStore)
         }
-        .sheet(item: $draftRelated) { new in
+        .fullScreenCover(item: $draftRelated) { new in
             PostEditorView(
                 post: new,
                 isNew: true,
@@ -166,8 +166,6 @@ struct PostView: View {
                     blockStore.saveBlocks()
                     draftRelated = nil
                 },
-                canPromoteToFullScreen: false,
-                onPromoteToFullScreen: nil,
                 dismissLabel: "キャンセル",
                 showsDismiss: true
             )
