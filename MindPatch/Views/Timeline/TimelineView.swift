@@ -1,3 +1,8 @@
+// MARK: Policy
+// Post.title / Post.text は非推奨。本文は Block に集約。
+// タイムラインでは既存ブロックのインライン編集は禁止。新規追加直後のみ編集可。
+// カード上部はタイトルを表示せず、ボード名を Block と同サイズ＋やや太字で表示（PostView 側で実装）。
+// チェックボックスのトグルはタイムライン上でも可能（現状維持）。
 import SwiftUI
 import Foundation
 
@@ -15,6 +20,7 @@ struct TimelineView: View {
     @State private var initialScrollPositionId: UUID? = nil
     @State private var didSetInitialPosition = false
     @State private var expandedClusters: Set<UUID> = []
+    @State private var selectedBlockId: UUID? = nil
 
     // MARK: - Sorting
     private enum SortMode: String, CaseIterable {
@@ -113,13 +119,11 @@ struct TimelineView: View {
                     // FAB stays bottom-right as before
                     HStack {
                         Spacer()
-                        Menu {
-                            Button {
-                                let newPost = blockStore.createPost(boardId: board?.id)
-                                draftPost = newPost
-                                isPresentingPostEditor = true
-                            } label: { Label("新規ポスト", systemImage: "plus") }
-                        } label: {
+                        Button(action: {
+                            let newPost = blockStore.createPost(boardId: board?.id)
+                            draftPost = newPost
+                            isPresentingPostEditor = true
+                        }) {
                             Image(systemName: "plus")
                                 .resizable()
                                 .frame(width: 20, height: 20)
@@ -191,6 +195,8 @@ struct TimelineView: View {
                     initialScrollPositionId = latestAnchorPostId()
                     didSetInitialPosition = true
                 }
+                // タイムライン初期表示ではインライン編集フォーカスを持たせない
+                focusedBlockId = nil
             }
             .onChange(of: newestOnTop) { _, _ in
                 initialScrollPositionId = latestAnchorPostId()
@@ -209,44 +215,74 @@ struct TimelineView: View {
         ForEach(clusteredItems()) { item in
             switch item {
             case .single(let post):
-                PostView(
-                    post: post,
-                    boardBlock: boardBlock(for: post.boardId),
-                    focusedBlockId: $focusedBlockId,
-                    onEdit: { },
-                    onDelete: {
-                        blockStore.remove(id: post.id)
-                    },
-                    onDuplicate: { duplicated in
-                        var newBlock = duplicated
-                        newBlock.id = UUID()
-                        blockStore.add(newBlock)
+                VStack(alignment: .leading, spacing: 6) {
+                    // 前の連続ポスト件数（あれば、タップ展開はしない）
+                    let rootId = post.threadRootId ?? post.id
+                    let counts = threadRemainderCounts(rootId: rootId, visibleIds: [post.id])
+                    if counts.before > 0 {
+                        Text("前の連続ポスト(\(counts.before)件)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .padding(.bottom, 2)
                     }
-                )
-                .id(post.id)
-                .background(
-                    Group {
-                        if post.id == latestAnchorPostId() {
-                            GeometryReader { proxy in
-                                Color.clear
-                                    .onAppear { updateJumpButtonVisibility(with: proxy) }
-                                    .onChange(of: proxy.frame(in: .named("timelineScroll"))) { _, _ in
-                                        updateJumpButtonVisibility(with: proxy)
-                                    }
-                            }
-                        } else {
-                            Color.clear
+
+                    PostView(
+                        post: post,
+                        boardBlock: boardBlock(for: post.boardId),
+                        focusedBlockId: $focusedBlockId,
+                        selectedBlockId: $selectedBlockId,
+                        onEdit: { },
+                        onDelete: {
+                            blockStore.remove(id: post.id)
+                        },
+                        onDuplicate: { duplicated in
+                            var newBlock = duplicated
+                            newBlock.id = UUID()
+                            blockStore.add(newBlock)
                         }
+                    )
+                    .id(post.id)
+                    .background(
+                        Group {
+                            if post.id == latestAnchorPostId() {
+                                GeometryReader { proxy in
+                                    Color.clear
+                                        .onAppear { updateJumpButtonVisibility(with: proxy) }
+                                        .onChange(of: proxy.frame(in: .named("timelineScroll"))) { _, _ in
+                                            updateJumpButtonVisibility(with: proxy)
+                                        }
+                                }
+                            } else {
+                                Color.clear
+                            }
+                        }
+                    )
+
+                    // 続きの連続ポスト件数（あれば、タップ展開はしない）
+                    if counts.after > 0 {
+                        Text("続きの連続ポスト(\(counts.after)件)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .padding(.top, 2)
                     }
-                )
+                }
 
             case .cluster(let rootId, let posts, let total):
-                let head = representativeHead(in: posts)
+                let head = posts.first!
                 VStack(alignment: .leading, spacing: 6) {
+                    // クラスターの前方残数（閉/開どちらでもヘッダの上に表示）
+                    let counts = threadRemainderCounts(rootId: rootId, visibleIds: posts.map { $0.id })
+                    if counts.before > 0 {
+                        Text("前の連続ポスト(\(counts.before)件)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
                     PostView(
                         post: head,
                         boardBlock: boardBlock(for: head.boardId),
                         focusedBlockId: $focusedBlockId,
+                        selectedBlockId: $selectedBlockId,
                         onEdit: { },
                         onDelete: { blockStore.remove(id: head.id) },
                         onDuplicate: { duplicated in
@@ -257,6 +293,7 @@ struct TimelineView: View {
                     )
                     .id(head.id)
 
+                    // 閉時: 「この続きを表示(total-1)」
                     let remaining = max(0, total - 1)
                     if remaining > 0 {
                         Button {
@@ -277,12 +314,14 @@ struct TimelineView: View {
                         .buttonStyle(.plain)
                     }
 
+                    // 開時: クラスター内の残りを描画（fullThread ではなく posts を使う）
                     if expandedClusters.contains(head.id) {
-                        ForEach(fullThread(for: rootId).dropFirst(), id: \.id) { p in
+                        ForEach(posts.dropFirst(), id: \.id) { p in
                             PostView(
                                 post: p,
                                 boardBlock: boardBlock(for: p.boardId),
                                 focusedBlockId: $focusedBlockId,
+                                selectedBlockId: $selectedBlockId,
                                 onEdit: { },
                                 onDelete: { blockStore.remove(id: p.id) },
                                 onDuplicate: { duplicated in
@@ -292,6 +331,14 @@ struct TimelineView: View {
                                 }
                             )
                             .id(p.id)
+                        }
+
+                        // クラスターの後方残数を末尾に表示（あれば）
+                        if counts.after > 0 {
+                            Text("続きの連続ポスト(\(counts.after)件)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .padding(.top, 2)
                         }
                     }
                 }
@@ -429,24 +476,20 @@ struct TimelineView: View {
     private func fullThread(for rootId: UUID) -> [Block] {
         blockStore.posts(inThreadRoot: rootId)
     }
-    /// クラスタ（同一rootで隣接して現れた区間）の代表ポストを選ぶ
-    /// 方針: クラスタ内で「直前の兄(threadPrevId) がクラスタ内に存在しない」ものを代表にする
-    private func representativeHead(in posts: [Block]) -> Block {
-        guard posts.count > 1 else { return posts.first! }
-        let idSet = Set(posts.map { $0.id })
-        // prev がクラスタ内にいない＝その区間の先頭
-        if let head = posts.first(where: { p in
-            guard let prev = p.threadPrevId else { return true }
-            return !idSet.contains(prev)
-        }) {
-            return head
+
+    /// 指定 root のフルスレッドに対して、表示中セグメント（visibleIds）が
+    /// スレッドの先頭から何件・末尾まで何件残っているかを返す（時系列順ベース）
+    private func threadRemainderCounts(rootId: UUID, visibleIds: [UUID]) -> (before: Int, after: Int) {
+        let all = fullThread(for: rootId)
+        guard !visibleIds.isEmpty else { return (0, all.count) }
+        guard let firstId = visibleIds.first, let lastId = visibleIds.last,
+              let firstIdx = all.firstIndex(where: { $0.id == firstId }),
+              let lastIdx  = all.lastIndex(where: { $0.id == lastId }) else {
+            return (0, 0)
         }
-        // 念のためフォールバック：最も古いもの
-        return posts.min(by: { (a, b) in
-            let ad = a.createdAt ?? a.updatedAt ?? .distantPast
-            let bd = b.createdAt ?? b.updatedAt ?? .distantPast
-            return ad < bd
-        }) ?? posts.first!
+        let before = firstIdx
+        let after  = max(0, all.count - 1 - lastIdx)
+        return (before, after)
     }
 
     private func clusteredItems() -> [TimelineItem] {
@@ -470,8 +513,26 @@ struct TimelineView: View {
 
         for p in posts {
             let root = p.threadRootId ?? p.id
-            if currentRoot == nil || currentRoot == root {
+            if buffer.isEmpty {
                 currentRoot = root
+                buffer = [p]
+                continue
+            }
+
+            // 同一root で、表示順（上=新しい/下=古い）に応じて "隣接" を判定する
+            //  - newestOnTop=false（古い→新しいの順）:    p.threadPrevId == last.id
+            //  - newestOnTop=true（新しい→古いの順）:     last.threadPrevId == p.id
+            let last = buffer.last!
+            var isAdjacent = false
+            if currentRoot == root {
+                if newestOnTop {
+                    isAdjacent = (last.threadPrevId == p.id)
+                } else {
+                    isAdjacent = (p.threadPrevId == last.id)
+                }
+            }
+
+            if isAdjacent {
                 buffer.append(p)
             } else {
                 flush()

@@ -14,8 +14,14 @@ private extension View {
     }
 }
 
+
 import SwiftUI
 import UIKit
+
+// MARK: Policy
+// Post.title / Post.text は非推奨。本文は Block に集約する。
+// タイムラインでは既存ブロックのインライン編集禁止。新規追加直後のみ編集可。
+// 子ポストは Block.props.childPostId、親参照は Post.parentBlockRef を利用（モデル側で導入）。
 
 struct PostView: View {
     @EnvironmentObject var blockStore: BlockStore
@@ -24,6 +30,7 @@ struct PostView: View {
     let post: Block
     let boardBlock: Block?
     @Binding var focusedBlockId: UUID?
+    @Binding var selectedBlockId: UUID?
     let onEdit: () -> Void
     let onDelete: () -> Void
     let onDuplicate: (Block) -> Void
@@ -43,6 +50,9 @@ struct PostView: View {
     @State private var boardIconFrame: CGRect = .zero
     private let topThreshold: CGFloat = 120
     @State private var draftRelated: Block? = nil
+
+    // タイムライン編集可ブロックID（新規追加時のみセット）
+    @State private var editableBlockId: UUID? = nil
 
     // MARK: - Thread helpers
     /// 連続ポスト（thread）の親を辿ってルートを求める
@@ -101,12 +111,24 @@ struct PostView: View {
 
             BlockEditorView(
                 postId: post.id,
-                focusedBlockId: $focusedBlockId,
+                focusedBlockId: Binding(
+                    get: {
+                        // タイムラインでは既存ブロックを編集不可。
+                        // 直前に追加されたブロック（editableBlockId）のみにフォーカスを許可。
+                        (focusedBlockId == editableBlockId) ? focusedBlockId : nil
+                    },
+                    set: { newValue in
+                        // 新規追加ブロックのみフォーカスの変更を受け付ける
+                        if newValue == editableBlockId { focusedBlockId = newValue }
+                    }
+                ),
                 onDuplicate: onDuplicate,
                 onDelete: { _ in
                     onDelete()
                     blockStore.saveBlocks()
-                }
+                },
+                isTimelineMode: true,
+                selectedBlockId: $selectedBlockId
             )
             // 引用元カード（Twitterの引用リポスト風に本文の下に表示）
             if let quoted = quotedParent {
@@ -118,6 +140,12 @@ struct PostView: View {
             Divider()
         }
         .padding(.horizontal)
+        .onAppear {
+            // タイムラインでは既存ブロック編集をロック
+            editableBlockId = nil
+            // 外部から誤って既存ブロックにフォーカスが渡っても無効化
+            if focusedBlockId != editableBlockId { focusedBlockId = nil }
+        }
         .sheet(isPresented: $isPresentingEditor) {
             PostEditorView(
                 post: post,
@@ -175,23 +203,12 @@ struct PostView: View {
                 .frame(minWidth: 260)
                 .padding(.vertical, 8)
             }
-
             HStack(alignment: .center, spacing: 4) {
-                TextField(
-                    "ポストの内容",
-                    text: Binding(
-                        get: { post.content },
-                        set: { newValue in
-                            var updated = post
-                            updated.content = newValue
-                            blockStore.replace(updated)
-                        }
-                    )
-                )
-                .font(.title2)
-                .bold()
-                .simultaneousGesture(TapGesture().onEnded { focusedBlockId = post.id })
-                .onSubmit { addBlockFromTitle() }
+                // タイトルは表示せず、同位置にボード名をBlock相当サイズ＋やや太字で表示
+                Text(boardBlock.map { Board(block: $0).title } ?? "（ボード未設定）")
+                    .font(.body)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
 
                 Text((post.createdAt ?? Date()).formatted(.dateTime.year().month().day().hour().minute()))
                     .font(.caption)
@@ -200,6 +217,9 @@ struct PostView: View {
                 Spacer()
 
                 Menu {
+                    Button("ブロックを追加") {
+                        addNewBlockAndFocus()
+                    }
                     Button("連続ポストを作成") {
                         let new = blockStore.createThreadNext(after: post)
                         draftRelated = new
@@ -217,15 +237,10 @@ struct PostView: View {
         }
     }
 
-
-
-
-
-    private func addBlockFromTitle() {
-        // Persist the latest title text
-        blockStore.replace(post)
-        // Create a block right under the title and focus it
+    private func addNewBlockAndFocus() {
         let newBlock = blockStore.createBlockAtStart(for: post.id, type: .text)
+        // タイムラインでは「新規追加した1件のみ」インライン編集許可
+        editableBlockId = newBlock.id
         focusedBlockId = newBlock.id
         blockStore.saveBlocks()
     }
@@ -295,6 +310,13 @@ private struct QuotedPostCard: View {
         )
     }
 
+    private var boardTitle: String {
+        if let b = blockStore.boardBlock(for: post.boardId) {
+            return Board(block: b).title
+        }
+        return "（ボード未設定）"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // Header: icon + title + date（タイムライン風）
@@ -304,7 +326,7 @@ private struct QuotedPostCard: View {
                     .frame(width: 18, height: 18)
                     .clipShape(Circle())
 
-                Text(post.content.isEmpty ? "(無題)" : post.content)
+                Text(boardTitle)
                     .font(.headline)
                     .lineLimit(1)
 
@@ -465,3 +487,4 @@ private struct BoardPickerPopover: View {
         return board.id
     }
 }
+

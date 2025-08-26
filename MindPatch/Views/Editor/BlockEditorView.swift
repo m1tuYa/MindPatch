@@ -6,8 +6,27 @@ struct BlockEditorView: View {
     @Binding var focusedBlockId: UUID?
     var onDuplicate: (Block) -> Void
     var onDelete: (UUID) -> Void
+    /// タイムライン（閲覧主体）モードかどうか（デフォルトは編集画面想定の false）
+    var isTimelineMode: Bool = false
+    @Binding var selectedBlockId: UUID?
 
     @State private var moveCaretTarget: (id: UUID, pos: Int)?
+
+    init(
+        postId: UUID,
+        focusedBlockId: Binding<UUID?>,
+        onDuplicate: @escaping (Block) -> Void,
+        onDelete: @escaping (UUID) -> Void,
+        isTimelineMode: Bool = false,
+        selectedBlockId: Binding<UUID?> = .constant(nil)
+    ) {
+        self.postId = postId
+        self._focusedBlockId = focusedBlockId
+        self.onDuplicate = onDuplicate
+        self.onDelete = onDelete
+        self.isTimelineMode = isTimelineMode
+        self._selectedBlockId = selectedBlockId
+    }
 
     private var blocksForPost: [Block] {
         blockStore.blocks.filter { $0.postId == postId }
@@ -57,6 +76,7 @@ struct BlockEditorView: View {
             indentLevel: calculateIndentLevel(for: block),
             moveCursorToPosition: movePosBinding,
             focusedBlockId: $focusedBlockId,
+            selectedBlockId: $selectedBlockId,
             onDelete: { id in
                 onDelete(id)
                 blockStore.saveBlocks()
@@ -87,6 +107,8 @@ struct BlockEditorView: View {
             onMergeOrDelete: { isEmpty in
                 handleMergeOrDelete(block: block, isEmpty: isEmpty)
             }
+            ,
+            isTimelineMode: isTimelineMode
         )
     }
 

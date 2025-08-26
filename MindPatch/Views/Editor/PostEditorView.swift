@@ -54,7 +54,6 @@ struct PostEditorView: View {
     @State private var focusedBlockId: UUID?
     @State private var isHandwritingMode = false
     @State private var canvasView = PKCanvasView()
-    @FocusState private var titleFocusedInternal: Bool
 
     @State private var showBoardPopover = false
     @State private var boardIconFrame: CGRect = .zero
@@ -62,12 +61,12 @@ struct PostEditorView: View {
     private let topThreshold: CGFloat = 120
 
     // MARK: - Unified block insertion entrypoints
-    private enum AddTrigger { case titleEnter, emptyTap, plusButton }
+    private enum AddTrigger { case emptyTap, plusButton }
 
-    /// タイトル Enter / 空白タップ / プラスボタン すべての入口をここに集約
+    /// 空白タップ / プラスボタン すべての入口をここに集約
     private func addBlock(trigger: AddTrigger) {
-        // 新規ポスト作成時にタイトルへフォーカスしている場合、必要ならポストを先に保存
-        if trigger == .titleEnter || trigger == .emptyTap { persistPost() }
+        // 空白タップ時は先にポストのメタを保存（ボードIDなど）
+        if trigger == .emptyTap { persistPost() }
 
         // --- Empty space tap behavior override ---
         if trigger == .emptyTap {
@@ -103,21 +102,7 @@ struct PostEditorView: View {
         }
         // --- End of empty space override ---
 
-        // 1) タイトルにフォーカスしているなら、最初のブロックを作る or 末尾へフォーカス移動
-        if focusedBlockId == post.id {
-            if blocksForPost.isEmpty {
-                // 先頭へ 1 つ作成してそこへフォーカス
-                let newBlock = blockStore.createBlockAtStart(for: post.id, type: .text)
-                focusedBlockId = newBlock.id
-            } else {
-                // 既存がある場合は末尾へ移動
-                focusedBlockId = blocksForPost.last?.id
-            }
-            blockStore.saveBlocks()
-            return
-        }
-
-        // 2) いずれかのブロックにフォーカスしている場合は、その直下に挿入
+        // いずれかのブロックにフォーカスしている場合は、その直下に挿入
         if let focusedId = focusedBlockId, let idx = blockStore.blocks.firstIndex(where: { $0.id == focusedId && $0.postId == post.id }) {
             let curr = blockStore.blocks[idx]
             let baseType = curr.type
@@ -137,7 +122,7 @@ struct PostEditorView: View {
             return
         }
 
-        // 3) 何もフォーカスがないときは、末尾に 1 つ作る（なければ先頭を作る）
+        // 何もフォーカスがないときは、末尾に 1 つ作る（なければ先頭を作る）
         if let last = blocksForPost.last {
             let newBlock = Block(
                 id: UUID(),
@@ -249,40 +234,31 @@ struct PostEditorView: View {
                             .padding(.vertical, 8)
                         }
 
-                        HStack(alignment: .center, spacing: 4) {
-                            TextField("ポストの内容", text: $post.content, onEditingChanged: { editing in
-                                if editing {
-                                    focusedBlockId = post.id
-                                }
+                        // タイトルは表示/編集しない。ボード名をBlock相当サイズ＋やや太字で表示
+                        let boardTitle: String = {
+                            if let boardBlock { return Board(block: boardBlock).title }
+                            return "（ボード未設定）"
+                        }()
+                        Text(boardTitle)
+                            .font(.body)
+                            .fontWeight(.semibold)
+
+                        Text((post.createdAt ?? Date()).formatted(.dateTime.year().month().day().hour().minute()))
+                            .font(.caption)
+                            .foregroundColor(.gray)
+
+                        Spacer()
+
+                        Menu {
+                            Button("編集", action: {
+                                // PostEditor 自体が編集画面のため、ここでは特に何もしない
                             })
-                                .simultaneousGesture(TapGesture().onEnded { focusedBlockId = post.id })
-                                .focused($titleFocusedInternal)
-                                .onSubmit {
-                                    addBlock(trigger: .titleEnter)
-                                }
-                                .font(.title2)
-                                .bold()
-                                .onChange(of: focusedBlockId) { _, newValue in
-                                    titleFocusedInternal = (newValue == post.id)
-                                }
-
-                            Text((post.createdAt ?? Date()).formatted(.dateTime.year().month().day().hour().minute()))
-                                .font(.caption)
-                                .foregroundColor(.gray)
-
-                            Spacer()
-
-                            Menu {
-                                Button("編集", action: {
-                                    // 編集アクション（PostEditorなので空でOK）
-                                })
-                                Button("削除", role: .destructive, action: {
-                                    // 削除アクション（必要であれば渡す）
-                                })
-                            } label: {
-                                Image(systemName: "ellipsis")
-                                    .padding(.top, 4)
-                            }
+                            Button("削除", role: .destructive, action: {
+                                // 必要であれば削除処理をここに
+                            })
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .padding(.top, 4)
                         }
                     }
 
@@ -338,8 +314,10 @@ struct PostEditorView: View {
             }
             .onAppear {
                 if isNew && blocksForPost.isEmpty {
-                    focusedBlockId = post.id
-                    titleFocusedInternal = true
+                    // タイトルは無いので、最初のテキストブロックを作成してフォーカス
+                    let newBlock = blockStore.createBlockAtStart(for: post.id, type: .text)
+                    focusedBlockId = newBlock.id
+                    blockStore.saveBlocks()
                 }
             }
             .navigationBarTitleDisplayMode(.inline)

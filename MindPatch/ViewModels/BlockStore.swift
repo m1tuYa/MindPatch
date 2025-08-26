@@ -46,10 +46,9 @@ extension BlockStore {
         new.threadRootId = root
         new.threadPrevId = post.id
         new.threadSeq = nextSeq
-        // タイトルに連番を反映（末尾の (数字) を剥がしてから付与）
-        let base = post.content.replacingOccurrences(of: #"\s*\(\d+\)$"#, with: "", options: .regularExpression)
-        new.content = base.isEmpty ? "(\(nextSeq))" : "\(base) (\(nextSeq))"
         replace(new)
+        // Create an empty first content block for the new post so users can edit Blocks (not Post text)
+        _ = createBlockAtStart(for: new.id, type: .text)
         saveBlocks()
         return new
     }
@@ -57,9 +56,15 @@ extension BlockStore {
     @discardableResult
     func createBranch(from block: Block) -> Block {
         var post = createPost(boardId: block.boardId)
-        post.content = block.content
+        // Postは本文を持たないため、テキストはBlockとして作成
         post.branchParentBlockId = block.id
         replace(post)
+
+        // 元ブロックのタイプと内容を引き継いだ子ブロックを作成
+        var first = createBlockAtStart(for: post.id, type: block.type)
+        first.content = block.content
+        replace(first)
+
         saveBlocks()
         return post
     }
@@ -68,9 +73,18 @@ extension BlockStore {
     func createQuote(from parent: Block) -> Block {
         precondition(parent.isPost, "createQuote requires a parent post")
         var post = createPost(boardId: parent.boardId)
-        if post.content.isEmpty {
-            post.content = parent.content.isEmpty ? "引用" : "引用: \(parent.content)"
-        }
+
+        // 親ポストの先頭コンテンツブロックのテキストを引用元として取得
+        let firstSourceText = blocks
+            .first { $0.postId == parent.id && $0.type != .post && $0.type != .board }?
+            .content ?? ""
+        let quote = firstSourceText.isEmpty ? "引用" : "引用: \(firstSourceText)"
+
+        // Postは本文を持たないため、引用文はBlockとして作成
+        var first = createBlockAtStart(for: post.id, type: .text)
+        first.content = quote
+        replace(first)
+
         post.quoteParentPostId = parent.id
         replace(post)
         saveBlocks()

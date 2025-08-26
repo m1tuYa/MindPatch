@@ -264,6 +264,9 @@ struct CustomTextView: UIViewRepresentable {
     }
 }
 
+/// BlockView
+/// - isTimelineMode=true: 既存ブロックは編集不可。タップで選択→メニュー表示。
+/// - isTimelineMode=false: ポスト編集画面。フォーカス中のブロックのみメニュー表示（従来挙動）。
 struct BlockView: View {
     @EnvironmentObject var blockStore: BlockStore
     @Binding var block: Block
@@ -271,6 +274,8 @@ struct BlockView: View {
     var indentLevel: Int = 0
     @Binding var moveCursorToPosition: Int?
     @Binding var focusedBlockId: UUID?
+    /// タイムライン全体で共有する選択中ブロックID
+    @Binding var selectedBlockId: UUID?
     var onDelete: ((UUID) -> Void)? = nil
     var onDuplicate: ((Block) -> Void)? = nil
 
@@ -283,12 +288,16 @@ struct BlockView: View {
     var onSplitBlock: ((_ before: String, _ after: String) -> Void)? = nil
     var onMergeOrDelete: ((_ isEmpty: Bool) -> Void)? = nil
 
+    /// タイムライン（閲覧主体）か、ポスト編集画面（編集主体）かのモード
+    var isTimelineMode: Bool = false
+
     init(
         block: Binding<Block>,
         index: Int? = nil,
         indentLevel: Int = 0,
         moveCursorToPosition: Binding<Int?>,
         focusedBlockId: Binding<UUID?>,
+        selectedBlockId: Binding<UUID?>,
         onDelete: ((UUID) -> Void)? = nil,
         onDuplicate: ((Block) -> Void)? = nil,
         onEnter: ((UUID) -> Void)? = nil,
@@ -297,13 +306,15 @@ struct BlockView: View {
         onShiftTab: ((UUID) -> Void)? = nil,
         onDeleteEmpty: (() -> Void)? = nil,
         onSplitBlock: ((_ before: String, _ after: String) -> Void)? = nil,
-        onMergeOrDelete: ((_ isEmpty: Bool) -> Void)? = nil
+        onMergeOrDelete: ((_ isEmpty: Bool) -> Void)? = nil,
+        isTimelineMode: Bool = false
     ) {
         self._block = block
         self.index = index
         self.indentLevel = indentLevel
         self._moveCursorToPosition = moveCursorToPosition
         self._focusedBlockId = focusedBlockId
+        self._selectedBlockId = selectedBlockId
         self.onDelete = onDelete
         self.onDuplicate = onDuplicate
         self.onEnter = onEnter
@@ -313,6 +324,7 @@ struct BlockView: View {
         self.onDeleteEmpty = onDeleteEmpty
         self.onSplitBlock = onSplitBlock
         self.onMergeOrDelete = onMergeOrDelete
+        self.isTimelineMode = isTimelineMode
     }
 
     @State private var preferredXForFocus: CGFloat? = nil
@@ -321,11 +333,13 @@ struct BlockView: View {
     var onMoveToPrevBlock: ((_ preferredX: CGFloat?) -> Void)? = nil
     var onMoveToNextBlock: ((_ preferredX: CGFloat?) -> Void)? = nil
 
+    private var isSelected: Bool { isTimelineMode && (selectedBlockId == block.id) }
+
     var body: some View {
         HStack(alignment: .top) {
             VStack {
                 Spacer()
-                if focusedBlockId == block.id {
+                if (isTimelineMode ? (isSelected || focusedBlockId == block.id) : (focusedBlockId == block.id)) {
                     Menu {
                         Button("削除", role: .destructive) {
                             onDelete?(block.id)
@@ -429,7 +443,13 @@ struct BlockView: View {
                         },
                         onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
                         onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
-                        onHeightChange: { h in measuredTextHeight = h }
+                        onHeightChange: { h in
+                            DispatchQueue.main.async {
+                                if abs(measuredTextHeight - h) > 0.5 {
+                                    measuredTextHeight = h
+                                }
+                            }
+                        }
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)
@@ -468,7 +488,13 @@ struct BlockView: View {
                         },
                         onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
                         onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
-                        onHeightChange: { h in measuredTextHeight = h }
+                        onHeightChange: { h in
+                            DispatchQueue.main.async {
+                                if abs(measuredTextHeight - h) > 0.5 {
+                                    measuredTextHeight = h
+                                }
+                            }
+                        }
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .font(.title2)
@@ -509,7 +535,13 @@ struct BlockView: View {
                         },
                         onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
                         onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
-                        onHeightChange: { h in measuredTextHeight = h }
+                        onHeightChange: { h in
+                            DispatchQueue.main.async {
+                                if abs(measuredTextHeight - h) > 0.5 {
+                                    measuredTextHeight = h
+                                }
+                            }
+                        }
                     )
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .font(.title3)
@@ -552,7 +584,13 @@ struct BlockView: View {
                             },
                             onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
                             onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
-                            onHeightChange: { h in measuredTextHeight = h }
+                            onHeightChange: { h in
+                                DispatchQueue.main.async {
+                                    if abs(measuredTextHeight - h) > 0.5 {
+                                        measuredTextHeight = h
+                                    }
+                                }
+                            }
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .layoutPriority(1)
@@ -598,7 +636,13 @@ struct BlockView: View {
                             },
                             onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
                             onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
-                            onHeightChange: { h in measuredTextHeight = h }
+                            onHeightChange: { h in
+                                DispatchQueue.main.async {
+                                    if abs(measuredTextHeight - h) > 0.5 {
+                                        measuredTextHeight = h
+                                    }
+                                }
+                            }
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .layoutPriority(1)
@@ -640,7 +684,13 @@ struct BlockView: View {
                             },
                             onMoveToPrevBlock: { x in onMoveToPrevBlock?(x) },
                             onMoveToNextBlock: { x in onMoveToNextBlock?(x) },
-                            onHeightChange: { h in measuredTextHeight = h }
+                            onHeightChange: { h in
+                                DispatchQueue.main.async {
+                                    if abs(measuredTextHeight - h) > 0.5 {
+                                        measuredTextHeight = h
+                                    }
+                                }
+                            }
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .layoutPriority(1)
@@ -661,10 +711,23 @@ struct BlockView: View {
                 }
             }
         }
+        .contentShape(Rectangle())
+        .highPriorityGesture(TapGesture().onEnded {
+            if isTimelineMode {
+                // このブロックを選択（共有IDを書き換えることで他は自動的に解除）
+                selectedBlockId = block.id
+            }
+            // ポスト編集画面では従来通りTextView側のフォーカス制御に任せる
+        })
+        .background(isSelected ? Color.gray.opacity(0.08) : Color.clear)
+        .cornerRadius(6)
         .padding(.leading, CGFloat(indentLevel) * 20)
         .padding(.vertical, 4) // ブロック間の行間をわずかに広く
-        .onChange(of: focusedBlockId) { _, _ in
-            // No-op: focus is reflected by UIKit callbacks; avoid mutating during updates
+        .onChange(of: focusedBlockId) { _, newValue in
+            if isTimelineMode {
+                // フォーカスがこのブロックに当たったら選択も合わせる
+                if newValue == block.id { selectedBlockId = block.id }
+            }
         }
     }
 }
