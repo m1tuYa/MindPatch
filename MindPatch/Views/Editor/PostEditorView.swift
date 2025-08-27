@@ -37,7 +37,7 @@ struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
         scroll.alwaysBounceHorizontal = false
         scroll.showsVerticalScrollIndicator = true
         scroll.showsHorizontalScrollIndicator = true
-        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInsetAdjustmentBehavior = .automatic
         scroll.delegate = context.coordinator
 
         // Prevent scrolling/zooming on Apple Pencil touches (so Pencil strokes never pan/zoom the view)
@@ -138,6 +138,7 @@ struct PostEditorView: View {
     @State private var focusedBlockId: UUID?
     @State private var isHandwritingMode = false
     @State private var canvasView = PKCanvasView()
+    @State private var canvasHeight: CGFloat = 280
 
     @State private var showBoardPopover = false
     @State private var boardIconFrame: CGRect = .zero
@@ -279,7 +280,7 @@ struct PostEditorView: View {
 
     var body: some View {
         return NavigationView {
-            ZoomHostingScrollView(minScale: 0.5, maxScale: 4.0, resetZoomOnUpdate: true) {
+            ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 8) {
                         Button {
@@ -380,17 +381,13 @@ struct PostEditorView: View {
                                 .frame(width: 20)
                                 .padding(.trailing, 4)
 
-                            HandwritingCanvasView(canvasView: $canvasView)
-                                .frame(maxWidth: .infinity, minHeight: 280, maxHeight: 280)
-                                .background(Color.white)
-                                .overlay(Rectangle().stroke(Color.gray.opacity(0.3), lineWidth: 1))
-                                .clipped()
-                                .zIndex(1)
-                        }
+                            HandwritingCanvasView(canvasView: $canvasView, height: $canvasHeight)
+                                .zIndex(1)                        }
                     }
 
                     Spacer(minLength: 32)
                 }
+                .id(isHandwritingMode)
                 .contentShape(Rectangle())
                 .padding(.horizontal)
             }
@@ -645,4 +642,3 @@ private struct BoardPickerPopover: View {
         return board.id
     }
 }
-
