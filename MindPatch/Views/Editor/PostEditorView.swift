@@ -25,14 +25,26 @@ struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
     var resetZoomOnUpdate: Bool = false
     @ViewBuilder var content: () -> Content
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(minScale: minScale, maxScale: maxScale) }
 
     func makeUIViewController(context: Context) -> UIViewController {
+        let vc = UIViewController()
+
+        // UIScrollView setup
         let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        vc.view.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: vc.view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: vc.view.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: vc.view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: vc.view.bottomAnchor)
+        ])
+
         scroll.minimumZoomScale = minScale
         scroll.maximumZoomScale = maxScale
         scroll.zoomScale = 1.0
-        scroll.bouncesZoom = true
+        scroll.bouncesZoom = false
         scroll.alwaysBounceVertical = true
         scroll.alwaysBounceHorizontal = false
         scroll.showsVerticalScrollIndicator = true
@@ -40,51 +52,34 @@ struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
         scroll.contentInsetAdjustmentBehavior = .automatic
         scroll.delegate = context.coordinator
 
-        // Prevent scrolling/zooming on Apple Pencil touches (so Pencil strokes never pan/zoom the view)
         if #available(iOS 13.4, *) {
             // Allow finger (.direct) touches to control scrolling/zooming, but exclude .pencil
-            scroll.panGestureRecognizer.allowedTouchTypes = [
-                NSNumber(value: UITouch.TouchType.direct.rawValue)
-            ]
+            scroll.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             if let pinch = scroll.pinchGestureRecognizer {
-                pinch.allowedTouchTypes = [
-                    NSNumber(value: UITouch.TouchType.direct.rawValue)
-                ]
+                pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
             }
         }
 
-        // container view that will be zoomed
-        let container = UIView()
-        container.backgroundColor = .clear
-        scroll.addSubview(container)
-        container.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            container.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            container.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            container.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            container.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            // Fit width to scroll frame so content takes device width and grows vertically
-            container.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
-        ])
-
-        // host SwiftUI hierarchy inside container
+        // Host SwiftUI hierarchy directly in the scroll view
         let host = UIHostingController(rootView: content())
+        vc.addChild(host)
         host.view.translatesAutoresizingMaskIntoConstraints = false
         host.view.backgroundColor = .clear
-        container.addSubview(host.view)
+        scroll.addSubview(host.view)
         NSLayoutConstraint.activate([
-            host.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            host.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            host.view.topAnchor.constraint(equalTo: container.topAnchor),
-            host.view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            host.view.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            // Fit width to scroll frame so content takes device width and grows vertically
+            host.view.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor)
         ])
+        host.didMove(toParent: vc)
 
         context.coordinator.scrollView = scroll
-        context.coordinator.containerView = container
         context.coordinator.hostingController = host
+        context.coordinator.zoomTargetView = host.view
 
-        let vc = UIViewController()
-        vc.view = scroll
         return vc
     }
 
@@ -98,11 +93,33 @@ struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
     }
 
     final class Coordinator: NSObject, UIScrollViewDelegate {
+        let minScale: CGFloat
+        let maxScale: CGFloat
         weak var scrollView: UIScrollView?
-        weak var containerView: UIView?
         weak var hostingController: UIHostingController<Content>?
-        func viewForZooming(in scrollView: UIScrollView) -> UIView? { containerView }
+        weak var zoomTargetView: UIView?
+
+        init(minScale: CGFloat, maxScale: CGFloat) {
+            self.minScale = minScale
+            self.maxScale = maxScale
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { zoomTargetView }
         // No double-tap zoom recognizer added → effectively disabled
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            let clamped = min(max(scrollView.zoomScale, minScale), maxScale)
+            if scrollView.zoomScale != clamped {
+                scrollView.setZoomScale(clamped, animated: false)
+            }
+        }
+
+        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+            let clamped = min(max(scale, minScale), maxScale)
+            if scale != clamped {
+                scrollView.setZoomScale(clamped, animated: false)
+            }
+        }
     }
 }
 
@@ -280,7 +297,7 @@ struct PostEditorView: View {
 
     var body: some View {
         return NavigationView {
-            ScrollView {
+            ZoomHostingScrollView(minScale: 1.0, maxScale: 4.0, resetZoomOnUpdate: true) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 8) {
                         Button {
