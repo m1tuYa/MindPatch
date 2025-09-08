@@ -105,7 +105,3 @@ struct CanvasRepresentable: UIViewRepresentable {
         uiView.tool = PKInkingTool(.pen, color: .yellow, width: 3)
     }
 }
-
-#Preview {
-    PencilDiagnosticView()
-}

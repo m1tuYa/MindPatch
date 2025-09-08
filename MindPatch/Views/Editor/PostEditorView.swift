@@ -87,8 +87,16 @@ struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
         guard let host = context.coordinator.hostingController,
               let scroll = context.coordinator.scrollView else { return }
         host.rootView = content()
-        if resetZoomOnUpdate, scroll.zoomScale != 1.0 {
-            scroll.setZoomScale(1.0, animated: false)
+        if resetZoomOnUpdate {
+            if scroll.zoomScale != 1.0 {
+                scroll.setZoomScale(1.0, animated: false)
+            }
+            // 上端が見切れる初期位置ズレを確実にリセット
+            let target = CGPoint(x: -scroll.adjustedContentInset.left,
+                                 y: -scroll.adjustedContentInset.top)
+            if scroll.contentOffset != target {
+                scroll.setContentOffset(target, animated: false)
+            }
         }
     }
 
@@ -153,12 +161,13 @@ struct PostEditorView: View {
     }
 
     @State private var focusedBlockId: UUID?
+    @State private var preservedFocusId: UUID?
     @State private var isHandwritingMode = false
     @State private var canvasView = PKCanvasView()
-    @State private var canvasHeight: CGFloat = 280
 
     @State private var showBoardPopover = false
     @State private var boardIconFrame: CGRect = .zero
+    @State private var shouldResetScroll = false
 
     private let topThreshold: CGFloat = 120
 
@@ -297,7 +306,7 @@ struct PostEditorView: View {
 
     var body: some View {
         return NavigationView {
-            ZoomHostingScrollView(minScale: 1.0, maxScale: 4.0, resetZoomOnUpdate: true) {
+            ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .center, spacing: 8) {
                         Button {
@@ -315,9 +324,7 @@ struct PostEditorView: View {
                                     .clipShape(Circle())
                             }
                         }
-                        ._onGlobalFrameChange { rect in
-                            boardIconFrame = rect
-                        }
+                        
                         .buttonStyle(.plain)
                         .popover(
                             isPresented: $showBoardPopover,
@@ -382,29 +389,28 @@ struct PostEditorView: View {
                     )
                     .allowsHitTesting(!isHandwritingMode)
 
-                    if !isHandwritingMode {
-                        Spacer()
-                            .frame(maxWidth: .infinity, minHeight: UIScreen.main.bounds.height)
-                            .background(Color.clear)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                addBlock(trigger: .emptyTap)
-                            }
-                    }
-
                     if isHandwritingMode {
                         HStack(alignment: .center, spacing: 0) {
                             Color.clear
                                 .frame(width: 20)
                                 .padding(.trailing, 4)
 
-                            HandwritingCanvasView(canvasView: $canvasView, height: $canvasHeight)
-                                .zIndex(1)                        }
+                            HandwritingCanvasView(canvasView: $canvasView)
+                                .zIndex(1)
+                        }
+                    }
+
+                    if !isHandwritingMode {
+                        Color.clear
+                            .frame(height: 80)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                addBlock(trigger: .emptyTap)
+                            }
                     }
 
                     Spacer(minLength: 32)
                 }
-                .id(isHandwritingMode)
                 .contentShape(Rectangle())
                 .padding(.horizontal)
             }
@@ -414,6 +420,11 @@ struct PostEditorView: View {
                     let newBlock = blockStore.createBlockAtStart(for: post.id, type: .text)
                     focusedBlockId = newBlock.id
                     blockStore.saveBlocks()
+                }
+                // Ensure initial position is sane once on appear
+                if shouldResetScroll == false {
+                    shouldResetScroll = true
+                    DispatchQueue.main.async { shouldResetScroll = false }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -522,10 +533,24 @@ struct PostEditorView: View {
         if isHandwritingMode {
             // ON → OFF: 保存してロック
             _ = finalizeHandwritingIfNeeded(lock: true)
+            // One-shot reset when turning canvas OFF
+            shouldResetScroll = true
+            DispatchQueue.main.async { shouldResetScroll = false }
+            // Restore focus after handwriting mode ends
+            if let restoreId = preservedFocusId {
+                focusedBlockId = restoreId
+                preservedFocusId = nil
+            }
         } else {
             // OFF → ON: 表示処理
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             isHandwritingMode = true
+            // Preserve current focus and clear it to suppress auto-scroll in BlockEditorView
+            preservedFocusId = focusedBlockId
+            focusedBlockId = nil
+            // One-shot reset when turning canvas ON
+            shouldResetScroll = true
+            DispatchQueue.main.async { shouldResetScroll = false }
         }
     }
 

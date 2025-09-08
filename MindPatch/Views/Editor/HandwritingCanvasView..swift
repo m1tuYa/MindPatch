@@ -3,15 +3,10 @@ import PencilKit
 
 struct HandwritingCanvasView: View {
     @Binding var canvasView: PKCanvasView
-    @Binding var height: CGFloat
-
-    var minHeight: CGFloat = 120
-    var maxHeight: CGFloat = 1200
 
     var body: some View {
-        let clamped = max(minHeight, min(maxHeight, height))
         PKCanvasFixedHost(canvasView: $canvasView)
-            .frame(maxWidth: .infinity, minHeight: clamped, maxHeight: clamped, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: 280, maxHeight: 280, alignment: .top)
             .fixedSize(horizontal: false, vertical: true)
             .overlay(
                 Rectangle()
@@ -48,8 +43,9 @@ private struct PKCanvasFixedHost: UIViewRepresentable {
         pk.showsVerticalScrollIndicator = false
         pk.showsHorizontalScrollIndicator = false
 
-        // Prevent PKToolPicker from adding insets
-        if let window = UIApplication.shared.windows.first, let picker = PKToolPicker.shared(for: window) {
+        // Prevent PKToolPicker from adding insets (avoid deprecated .windows / shared(for:))
+        if #available(iOS 14.0, *), pk.window?.windowScene != nil {
+            let picker = PKToolPicker()
             picker.setVisible(false, forFirstResponder: pk)
             picker.removeObserver(pk)
         }
@@ -73,8 +69,9 @@ private struct PKCanvasFixedHost: UIViewRepresentable {
         uiView.showsVerticalScrollIndicator = false
         uiView.showsHorizontalScrollIndicator = false
 
-        // If the tool picker attaches after being on-screen, neutralize its effects
-        if let window = uiView.window, let picker = PKToolPicker.shared(for: window) {
+        // If the tool picker attaches after being on-screen, neutralize its effects (non-deprecated API)
+        if #available(iOS 14.0, *), uiView.window?.windowScene != nil {
+            let picker = PKToolPicker()
             picker.setVisible(false, forFirstResponder: uiView)
             picker.removeObserver(uiView)
         }
