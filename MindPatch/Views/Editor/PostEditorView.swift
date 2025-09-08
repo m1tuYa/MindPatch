@@ -5,6 +5,7 @@ private struct _ViewFrameKey: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
+
 private extension View {
     func _onGlobalFrameChange(_ handler: @escaping (CGRect) -> Void) -> some View {
         background(
@@ -23,9 +24,10 @@ struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
     var minScale: CGFloat = 0.5
     var maxScale: CGFloat = 4.0
     var resetZoomOnUpdate: Bool = false
+    var version: Int = 0
     @ViewBuilder var content: () -> Content
 
-    func makeCoordinator() -> Coordinator { Coordinator(minScale: minScale, maxScale: maxScale) }
+    func makeCoordinator() -> Coordinator { Coordinator(minScale: minScale, maxScale: maxScale, version: version) }
 
     func makeUIViewController(context: Context) -> UIViewController {
         let vc = UIViewController()
@@ -86,7 +88,10 @@ struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: UIViewController, context: Context) {
         guard let host = context.coordinator.hostingController,
               let scroll = context.coordinator.scrollView else { return }
-        host.rootView = content()
+        if context.coordinator.currentVersion != version {
+            host.rootView = content()
+            context.coordinator.currentVersion = version
+        }
         if resetZoomOnUpdate {
             if scroll.zoomScale != 1.0 {
                 scroll.setZoomScale(1.0, animated: false)
@@ -106,10 +111,12 @@ struct ZoomHostingScrollView<Content: View>: UIViewControllerRepresentable {
         weak var scrollView: UIScrollView?
         weak var hostingController: UIHostingController<Content>?
         weak var zoomTargetView: UIView?
+        var currentVersion: Int
 
-        init(minScale: CGFloat, maxScale: CGFloat) {
+        init(minScale: CGFloat, maxScale: CGFloat, version: Int) {
             self.minScale = minScale
             self.maxScale = maxScale
+            self.currentVersion = version
         }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { zoomTargetView }
@@ -168,6 +175,7 @@ struct PostEditorView: View {
     @State private var showBoardPopover = false
     @State private var boardIconFrame: CGRect = .zero
     @State private var shouldResetScroll = false
+    @State private var contentVersion: Int = 0
 
     private let topThreshold: CGFloat = 120
 
@@ -306,127 +314,224 @@ struct PostEditorView: View {
 
     var body: some View {
         return NavigationView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .center, spacing: 8) {
-                        Button {
-                            showBoardPopover.toggle()
-                        } label: {
-                            if let boardBlock {
-                                Board(block: boardBlock).iconImage
-                                    .resizable()
-                                    .frame(width: 28, height: 28)
-                                    .clipShape(Circle())
-                            } else {
-                                Image(systemName: "folder")
-                                    .resizable()
-                                    .frame(width: 28, height: 28)
-                                    .clipShape(Circle())
+            Group {
+                if isHandwritingMode {
+                    ZoomHostingScrollView(minScale: 1.0, maxScale: 4.0, resetZoomOnUpdate: shouldResetScroll, version: contentVersion) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .center, spacing: 8) {
+                                Button {
+                                    showBoardPopover.toggle()
+                                } label: {
+                                    if let boardBlock {
+                                        Board(block: boardBlock).iconImage
+                                            .resizable()
+                                            .frame(width: 28, height: 28)
+                                            .clipShape(Circle())
+                                    } else {
+                                        Image(systemName: "folder")
+                                            .resizable()
+                                            .frame(width: 28, height: 28)
+                                            .clipShape(Circle())
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .popover(
+                                    isPresented: $showBoardPopover,
+                                    attachmentAnchor: .rect(.bounds),
+                                    arrowEdge: (boardIconFrame.minY < topThreshold ? .top : .bottom)
+                                ) {
+                                    BoardPickerPopover(
+                                        post: post,
+                                        onPicked: { boardId in
+                                            assignPostAndBlocks(to: boardId)
+                                            showBoardPopover = false
+                                        }
+                                    )
+                                    .environmentObject(blockStore)
+                                    .frame(minWidth: 260)
+                                    .padding(.vertical, 8)
+                                }
+
+                                let boardTitle: String = {
+                                    if let boardBlock { return Board(block: boardBlock).title }
+                                    return "（ボード未設定）"
+                                }()
+                                Text(boardTitle)
+                                    .font(.body)
+                                    .fontWeight(.semibold)
+
+                                Text((post.createdAt ?? Date()).formatted(.dateTime.year().month().day().hour().minute()))
+                                    .font(.caption)
+                                    .foregroundColor(.gray)
+
+                                Spacer()
+
+                                Menu {
+                                    Button("編集", action: {})
+                                    Button("削除", role: .destructive, action: {})
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .padding(.top, 4)
+                                }
                             }
-                        }
-                        
-                        .buttonStyle(.plain)
-                        .popover(
-                            isPresented: $showBoardPopover,
-                            attachmentAnchor: .rect(.bounds),
-                            arrowEdge: (boardIconFrame.minY < topThreshold ? .top : .bottom)
-                        ) {
-                            BoardPickerPopover(
-                                post: post,
-                                onPicked: { boardId in
-                                    assignPostAndBlocks(to: boardId)
-                                    showBoardPopover = false
+
+                            BlockEditorView(
+                                postId: post.id,
+                                focusedBlockId: $focusedBlockId,
+                                onDuplicate: { blk in
+                                    var duplicated = blk
+                                    duplicated.id = UUID()
+                                    blockStore.insert(duplicated, after: blk.id)
+                                    blockStore.saveBlocks()
+                                },
+                                onDelete: { id in
+                                    blockStore.deleteBlock(id: id)
+                                    let siblings = blockStore.blocks.filter { $0.postId == post.id }
+                                    focusedBlockId = siblings.dropLast().last?.id
+                                    blockStore.saveBlocks()
                                 }
                             )
-                            .environmentObject(blockStore)
-                            .frame(minWidth: 260)
-                            .padding(.vertical, 8)
-                        }
+                            .allowsHitTesting(!isHandwritingMode)
 
-                        // タイトルは表示/編集しない。ボード名をBlock相当サイズ＋やや太字で表示
-                        let boardTitle: String = {
-                            if let boardBlock { return Board(block: boardBlock).title }
-                            return "（ボード未設定）"
-                        }()
-                        Text(boardTitle)
-                            .font(.body)
-                            .fontWeight(.semibold)
+                            if isHandwritingMode {
+                                HStack(alignment: .center, spacing: 0) {
+                                    Color.clear
+                                        .frame(width: 20)
+                                        .padding(.trailing, 4)
 
-                        Text((post.createdAt ?? Date()).formatted(.dateTime.year().month().day().hour().minute()))
-                            .font(.caption)
-                            .foregroundColor(.gray)
-
-                        Spacer()
-
-                        Menu {
-                            Button("編集", action: {
-                                // PostEditor 自体が編集画面のため、ここでは特に何もしない
-                            })
-                            Button("削除", role: .destructive, action: {
-                                // 必要であれば削除処理をここに
-                            })
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .padding(.top, 4)
-                        }
-                    }
-
-                    BlockEditorView(
-                        postId: post.id,
-                        focusedBlockId: $focusedBlockId,
-                        onDuplicate: { blk in
-                            var duplicated = blk
-                            duplicated.id = UUID()
-                            blockStore.insert(duplicated, after: blk.id)
-                            blockStore.saveBlocks()
-                        },
-                        onDelete: { id in
-                            blockStore.deleteBlock(id: id)
-                            let siblings = blockStore.blocks.filter { $0.postId == post.id }
-                            focusedBlockId = siblings.dropLast().last?.id
-                            blockStore.saveBlocks()
-                        }
-                    )
-                    .allowsHitTesting(!isHandwritingMode)
-
-                    if isHandwritingMode {
-                        HStack(alignment: .center, spacing: 0) {
-                            Color.clear
-                                .frame(width: 20)
-                                .padding(.trailing, 4)
-
-                            HandwritingCanvasView(canvasView: $canvasView)
-                                .zIndex(1)
-                        }
-                    }
-
-                    if !isHandwritingMode {
-                        Color.clear
-                            .frame(height: 80)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                addBlock(trigger: .emptyTap)
+                                    HandwritingCanvasView(canvasView: $canvasView)
+                                        .zIndex(1)
+                                }
                             }
-                    }
 
-                    Spacer(minLength: 32)
+                            if !isHandwritingMode {
+                                Color.clear
+                                    .frame(height: 80)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { addBlock(trigger: .emptyTap) }
+                            }
+
+                            Spacer(minLength: 32)
+                        }
+                        .contentShape(Rectangle())
+                        .padding(.horizontal)
+                    }
+                } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .center, spacing: 8) {
+                            Button {
+                                showBoardPopover.toggle()
+                            } label: {
+                                if let boardBlock {
+                                    Board(block: boardBlock).iconImage
+                                        .resizable()
+                                        .frame(width: 28, height: 28)
+                                        .clipShape(Circle())
+                                } else {
+                                    Image(systemName: "folder")
+                                        .resizable()
+                                        .frame(width: 28, height: 28)
+                                        .clipShape(Circle())
+                                }
+                            }
+                            
+                            .buttonStyle(.plain)
+                            .popover(
+                                isPresented: $showBoardPopover,
+                                attachmentAnchor: .rect(.bounds),
+                                arrowEdge: (boardIconFrame.minY < topThreshold ? .top : .bottom)
+                            ) {
+                                BoardPickerPopover(
+                                    post: post,
+                                    onPicked: { boardId in
+                                        assignPostAndBlocks(to: boardId)
+                                        showBoardPopover = false
+                                    }
+                                )
+                                .environmentObject(blockStore)
+                                .frame(minWidth: 260)
+                                .padding(.vertical, 8)
+                            }
+
+                            let boardTitle: String = {
+                                if let boardBlock { return Board(block: boardBlock).title }
+                                return "（ボード未設定）"
+                            }()
+                            Text(boardTitle)
+                                .font(.body)
+                                .fontWeight(.semibold)
+
+                            Text((post.createdAt ?? Date()).formatted(.dateTime.year().month().day().hour().minute()))
+                                .font(.caption)
+                                .foregroundColor(.gray)
+
+                            Spacer()
+
+                            Menu {
+                                Button("編集", action: {})
+                                Button("削除", role: .destructive, action: {})
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .padding(.top, 4)
+                            }
+                        }
+
+                        BlockEditorView(
+                            postId: post.id,
+                            focusedBlockId: $focusedBlockId,
+                            onDuplicate: { blk in
+                                var duplicated = blk
+                                duplicated.id = UUID()
+                                blockStore.insert(duplicated, after: blk.id)
+                                blockStore.saveBlocks()
+                            },
+                            onDelete: { id in
+                                blockStore.deleteBlock(id: id)
+                                let siblings = blockStore.blocks.filter { $0.postId == post.id }
+                                focusedBlockId = siblings.dropLast().last?.id
+                                blockStore.saveBlocks()
+                            }
+                        )
+                        .allowsHitTesting(!isHandwritingMode)
+
+                        if isHandwritingMode {
+                            HStack(alignment: .center, spacing: 0) {
+                                Color.clear
+                                    .frame(width: 20)
+                                    .padding(.trailing, 4)
+
+                                HandwritingCanvasView(canvasView: $canvasView)
+                                    .zIndex(1)
+                            }
+                        }
+
+                        if !isHandwritingMode {
+                            Color.clear
+                                .frame(height: 80)
+                                .contentShape(Rectangle())
+                                .onTapGesture { addBlock(trigger: .emptyTap) }
+                        }
+
+                        Spacer(minLength: 32)
+                    }
+                    .contentShape(Rectangle())
+                    .padding(.horizontal)
                 }
-                .contentShape(Rectangle())
-                .padding(.horizontal)
-            }
-            .onAppear {
-                if isNew && blocksForPost.isEmpty {
-                    // タイトルは無いので、最初のテキストブロックを作成してフォーカス
-                    let newBlock = blockStore.createBlockAtStart(for: post.id, type: .text)
-                    focusedBlockId = newBlock.id
-                    blockStore.saveBlocks()
+                .id(contentVersion)
+                .onAppear {
+                    if isNew && blocksForPost.isEmpty {
+                        let newBlock = blockStore.createBlockAtStart(for: post.id, type: .text)
+                        focusedBlockId = newBlock.id
+                        blockStore.saveBlocks()
+                    }
+                    if shouldResetScroll == false {
+                        shouldResetScroll = true
+                        DispatchQueue.main.async { shouldResetScroll = false }
+                    }
                 }
-                // Ensure initial position is sane once on appear
-                if shouldResetScroll == false {
-                    shouldResetScroll = true
-                    DispatchQueue.main.async { shouldResetScroll = false }
-                }
-            }
+            } // end else
+            } // end Group
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 // 左端：キャンセル
@@ -552,6 +657,7 @@ struct PostEditorView: View {
             shouldResetScroll = true
             DispatchQueue.main.async { shouldResetScroll = false }
         }
+        contentVersion &+= 1
     }
 
     func trimBottomTransparent(from image: UIImage) -> UIImage? {
