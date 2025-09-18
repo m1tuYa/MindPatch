@@ -371,6 +371,37 @@ final class BlockStore: ObservableObject {
         return block
     }
 
+    /// Create a content block at the end (最大order+10) of the specified post and persist (debounced)
+    @discardableResult
+    func createBlockAtEnd(for postId: UUID, type: BlockType = .text) -> Block {
+        let now = Date()
+        // 既存 post 内ブロックの最大 order を取得し、その +10 を末尾として採用
+        let maxOrder = blocks
+            .filter { $0.postId == postId && $0.type != .post && $0.type != .board }
+            .map { $0.order }
+            .max() ?? 0
+        let block = Block(
+            id: UUID(),
+            type: type,
+            content: "",
+            parentId: nil,
+            postId: postId,
+            boardId: nil,
+            order: maxOrder + 10,
+            createdAt: now,
+            updatedAt: now,
+            status: "draft",
+            tags: nil,
+            isPinned: false,
+            isCollapsed: false,
+            style: nil,
+            props: nil
+        )
+        blocks.append(block)
+        scheduleSave()
+        return block
+    }
+
     // Update parent relationship safely
     func setParent(of id: UUID, to parentId: UUID?) {
         if let idx = index(of: id) {

@@ -566,8 +566,17 @@ struct PostEditorView: View {
                     Button {
                         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                         if isHandwritingMode {
-                            // 描写を保存してブロック化し、ロックせず新しいキャンバスへ
-                            finalizeHandwritingIfNeeded(lock: false)
+                            // 手書きモード中の + 押下：
+                            // 1) 何か描いていれば既存挙動（保存してOFF→ON）
+                            // 2) 何も描いていなければ、OFFにして空ブロックを1つ追加→すぐON
+                            let wasEmpty = canvasView.drawing.bounds.isEmpty
+                            toggleHandwritingMode() // ON→OFF（何も無くても必ずOFFになる）
+                            if wasEmpty {
+                                addBlock(trigger: .plusButton) // 空ブロックを末尾に追加（フォーカス付与含む）
+                            }
+                            DispatchQueue.main.async {
+                                toggleHandwritingMode() // OFF→ON（フォーカス退避、ズーム/オフセットのワンショット初期化）
+                            }
                         } else {
                             addBlock(trigger: .plusButton)
                         }
@@ -636,8 +645,11 @@ struct PostEditorView: View {
     
     func toggleHandwritingMode() {
         if isHandwritingMode {
-            // ON → OFF: 保存してロック
+            // ON → OFF: 何か描いていれば保存してロック / 何もなくても確実にOFFへ
             _ = finalizeHandwritingIfNeeded(lock: true)
+            if isHandwritingMode { // 空キャンバス時は finalize が何もしないため、ここでOFFを保証
+                isHandwritingMode = false
+            }
             // One-shot reset when turning canvas OFF
             shouldResetScroll = true
             DispatchQueue.main.async { shouldResetScroll = false }

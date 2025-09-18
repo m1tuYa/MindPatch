@@ -236,7 +236,7 @@ struct PostView: View {
     }
 
     private func addNewBlockAndFocus() {
-        let newBlock = blockStore.createBlockAtStart(for: post.id, type: .text)
+        let newBlock = blockStore.createBlockAtEnd(for: post.id, type: .text)
         // タイムラインでは「新規追加した1件のみ」インライン編集許可
         editableBlockId = newBlock.id
         focusedBlockId = newBlock.id
