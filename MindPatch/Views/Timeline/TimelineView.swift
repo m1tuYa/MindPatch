@@ -10,8 +10,6 @@ struct TimelineView: View {
     let board: Board?
     @EnvironmentObject var blockStore: BlockStore
     @State private var focusedBlockId: UUID? = nil
-    @State private var isPresentingPostEditor = false
-    @State private var draftPost = Block.emptyPost()
     @State private var showJumpToLatest: Bool = false
     // Viewport height for visibility checks
     @State private var viewportHeight: CGFloat = 0
@@ -115,26 +113,6 @@ struct TimelineView: View {
                         }
                     }
 
-                    // FAB stays bottom-right as before
-                    HStack {
-                        Spacer()
-                        Button(action: {
-                            let newPost = blockStore.createPost(boardId: board?.id)
-                            draftPost = newPost
-                            isPresentingPostEditor = true
-                        }) {
-                            Image(systemName: "plus")
-                                .resizable()
-                                .frame(width: 20, height: 20)
-                                .padding()
-                                .background(Color.blue)
-                                .foregroundColor(.white)
-                                .clipShape(Circle())
-                                .shadow(radius: 4)
-                        }
-                    }
-                    .padding(.bottom, 8)
-                    .padding(.trailing, 20)
                 }
             }
             .navigationTitle(board?.title ?? "Timeline")
@@ -155,17 +133,6 @@ struct TimelineView: View {
                         Image(systemName: "arrow.up.arrow.down.circle")
                     }
                     .accessibilityLabel("並び替え")
-                }
-            }
-            .fullScreenCover(isPresented: $isPresentingPostEditor) {
-                ZStack {
-                    Color.white.ignoresSafeArea()
-                    PostEditorView(
-                        post: draftPost,
-                        isNew: true,
-                        boardBlock: boardBlock(for: draftPost.boardId),
-                        onSave: { _, _ in blockStore.saveBlocks() }
-                    )
                 }
             }
             .onAppear {
