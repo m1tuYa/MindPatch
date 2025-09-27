@@ -1,6 +1,7 @@
 import SwiftUI
 import PencilKit
 
+@MainActor
 struct HandwritingCanvasView: View {
     @Binding var canvasView: PKCanvasView
 
@@ -16,11 +17,13 @@ struct HandwritingCanvasView: View {
     }
 }
 
+@MainActor
 private struct PKCanvasFixedHost: UIViewRepresentable {
     @Binding var canvasView: PKCanvasView
 
     func makeUIView(context: Context) -> PKCanvasView {
         let pk = canvasView
+        assert(Thread.isMainThread, "PKCanvasFixedHost.makeUIView must run on the main thread")
         pk.backgroundColor = .clear
         pk.isOpaque = false
         pk.layer.backgroundColor = UIColor.clear.cgColor
@@ -31,7 +34,9 @@ private struct PKCanvasFixedHost: UIViewRepresentable {
         pk.maximumZoomScale = 1.0
         pk.isMultipleTouchEnabled = true
         if #available(iOS 14.0, *) { pk.drawingPolicy = .pencilOnly } else { pk.allowsFingerDrawing = false }
-        if pk.tool is PKEraserTool { pk.tool = PKInkingTool(.pen, color: .black, width: 3) }
+        if !(pk.tool is PKInkingTool) || pk.tool is PKEraserTool {
+            pk.tool = PKInkingTool(.pen, color: .black, width: 3)
+        }
 
         // Eliminate any automatic insets/offsets and indicators
         if #available(iOS 11.0, *) {
@@ -61,6 +66,7 @@ private struct PKCanvasFixedHost: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: PKCanvasView, context: Context) {
+        assert(Thread.isMainThread, "PKCanvasFixedHost.updateUIView must run on the main thread")
         if #available(iOS 11.0, *) {
             uiView.contentInsetAdjustmentBehavior = .never
         }
