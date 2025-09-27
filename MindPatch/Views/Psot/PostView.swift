@@ -203,10 +203,13 @@ struct PostView: View {
             }
             HStack(alignment: .center, spacing: 4) {
                 // タイトルは表示せず、同位置にボード名をBlock相当サイズ＋やや太字で表示
-                Text(boardBlock.map { Board(block: $0).title } ?? "（ボード未設定）")
-                    .font(.body)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
+                if let boardBlock, boardBlock.id != Block.unassignedBoardId {
+                    Text(Board(block: boardBlock).title)
+                        .font(.body)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                        .foregroundColor(.gray)
+                }
 
                 Text((post.createdAt ?? Date()).formatted(.dateTime.year().month().day().hour().minute()))
                     .font(.caption)
@@ -310,9 +313,10 @@ private struct QuotedPostCard: View {
 
     private var boardTitle: String {
         if let b = blockStore.boardBlock(for: post.boardId) {
+            if b.id == Block.unassignedBoardId { return "" }
             return Board(block: b).title
         }
-        return "（ボード未設定）"
+        return ""
     }
 
     var body: some View {
@@ -324,9 +328,11 @@ private struct QuotedPostCard: View {
                     .frame(width: 18, height: 18)
                     .clipShape(Circle())
 
-                Text(boardTitle)
-                    .font(.headline)
-                    .lineLimit(1)
+                if !boardTitle.isEmpty {
+                    Text(boardTitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                }
 
                 Spacer()
 

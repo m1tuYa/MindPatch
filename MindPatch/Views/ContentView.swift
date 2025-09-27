@@ -2,12 +2,12 @@ import SwiftUI
 
 struct ContentView: View {
     @State private var selectedBoard: Board? = nil
-    @StateObject private var blockStore = BlockStore()
+    @EnvironmentObject private var blockStore: BlockStore
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var isShowingBoards: Bool = false
     @State private var selectedTab: AppTab = .timeline
     @State private var isPresentingNewPost: Bool = false
-    @State private var draftPost: Block = .emptyPost()
+    @State private var draftPost: Block? = nil
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -79,15 +79,18 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $isPresentingNewPost) {
             ZStack {
                 Color.white.ignoresSafeArea()
-                PostEditorView(
-                    post: draftPost,
-                    isNew: true,
-                    boardBlock: blockStore.boardBlock(for: draftPost.boardId),
-                    onSave: { _, _ in blockStore.saveBlocks() }
-                )
+                if let post = draftPost {
+                    PostEditorView(
+                        post: post,
+                        isNew: true,
+                        boardBlock: blockStore.boardBlock(for: post.boardId),
+                        onSave: { _, _ in blockStore.saveBlocks() }
+                    )
+                } else {
+                    ProgressView()
+                }
             }
         }
-        .environmentObject(blockStore)
     }
 
     private func placeholderTitle(for tab: AppTab) -> String {
