@@ -50,5 +50,79 @@
             </Locations>
          </BreakpointContent>
       </BreakpointProxy>
+      <BreakpointProxy
+         BreakpointExtensionID = "Xcode.Breakpoint.FileBreakpoint">
+         <BreakpointContent
+            uuid = "6FE9800B-7591-45B0-B76A-94A585C25837"
+            shouldBeEnabled = "Yes"
+            ignoreCount = "0"
+            continueAfterRunningActions = "No"
+            filePath = "MindPatch/Views/Editor/BlockEditorView.swift"
+            startingColumnNumber = "9223372036854775807"
+            endingColumnNumber = "9223372036854775807"
+            startingLineNumber = "218"
+            endingLineNumber = "218"
+            landmarkName = "indentBlock(_:)"
+            landmarkType = "7">
+            <Locations>
+               <Location
+                  uuid = "6FE9800B-7591-45B0-B76A-94A585C25837 - 5a0215dabda3650c"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "MindPatch.BlockEditorView.indentBlock(Foundation.UUID) -&gt; ()"
+                  moduleName = "MindPatch.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/onoharuki/Desktop/Try/MindPatch/MindPatch/Views/Editor/BlockEditorView.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "218"
+                  endingLineNumber = "218">
+               </Location>
+               <Location
+                  uuid = "6FE9800B-7591-45B0-B76A-94A585C25837 - a67397cd755e634f"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "closure #2 (MindPatch.Block) -&gt; Swift.Bool in MindPatch.BlockEditorView.indentBlock(Foundation.UUID) -&gt; ()"
+                  moduleName = "MindPatch.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/onoharuki/Desktop/Try/MindPatch/MindPatch/Views/Editor/BlockEditorView.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "218"
+                  endingLineNumber = "218">
+               </Location>
+               <Location
+                  uuid = "6FE9800B-7591-45B0-B76A-94A585C25837 - 5a0215dabda3650c"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "MindPatch.BlockEditorView.indentBlock(Foundation.UUID) -&gt; ()"
+                  moduleName = "MindPatch.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/onoharuki/Desktop/Try/MindPatch/MindPatch/Views/Editor/BlockEditorView.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "218"
+                  endingLineNumber = "218">
+               </Location>
+               <Location
+                  uuid = "6FE9800B-7591-45B0-B76A-94A585C25837 - a67397cd755e634f"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "closure #2 (MindPatch.Block) -&gt; Swift.Bool in MindPatch.BlockEditorView.indentBlock(Foundation.UUID) -&gt; ()"
+                  moduleName = "MindPatch.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/onoharuki/Desktop/Try/MindPatch/MindPatch/Views/Editor/BlockEditorView.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "218"
+                  endingLineNumber = "218">
+               </Location>
+            </Locations>
+         </BreakpointContent>
+      </BreakpointProxy>
    </Breakpoints>
 </Bucket>

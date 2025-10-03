@@ -50,6 +50,7 @@ struct PostView: View {
     @State private var boardIconFrame: CGRect = .zero
     private let topThreshold: CGFloat = 120
     @State private var draftRelated: Block? = nil
+    @State private var isExpanded = false
 
     // タイムライン編集可ブロックID（新規追加時のみセット）
     @State private var editableBlockId: UUID? = nil
@@ -109,26 +110,20 @@ struct PostView: View {
         VStack(alignment: .leading, spacing: 8) {
             header
 
-            BlockEditorView(
-                postId: post.id,
-                focusedBlockId: Binding(
-                    get: {
-                        // タイムラインでは既存ブロックを編集不可。
-                        // 直前に追加されたブロック（editableBlockId）のみにフォーカスを許可。
-                        (focusedBlockId == editableBlockId) ? focusedBlockId : nil
-                    },
-                    set: { newValue in
-                        // 新規追加ブロックのみフォーカスの変更を受け付ける
-                        if newValue == editableBlockId { focusedBlockId = newValue }
-                    }
-                ),
-                onDuplicate: onDuplicate,
-                onDelete: { _ in
-                    onDelete()
-                    blockStore.saveBlocks()
-                },
-                isTimelineMode: true,
-                selectedBlockId: $selectedBlockId
+            // 本文（読み専・サマリ→さらに表示で全文）
+            VStack(alignment: .leading, spacing: 8) {
+                ReadOnlyBlockListView(
+                    postId: post.id,
+                    maxTextBlocks: 5,
+                    allowOneImage: true,
+                    isExpanded: $isExpanded
+                )
+                .environmentObject(blockStore)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                TapGesture().onEnded { isPresentingEditor = true },
+                including: .gesture // サブビュー（Button等）がハンドルしたタップは親で受けない
             )
             // 引用元カード（Twitterの引用リポスト風に本文の下に表示）
             if let quoted = quotedParent {
@@ -137,7 +132,6 @@ struct PostView: View {
                     .environmentObject(blockStore)
             }
 
-            Divider()
         }
         .padding(.horizontal)
         .onAppear {
